@@ -1,11 +1,10 @@
 use std::{
     hint,
-    ops::{Deref, DerefMut},
     ptr::NonNull,
     sync::atomic::{AtomicU32, Ordering},
 };
 
-use crate::bridge::rel::RelPtr;
+use crate::bridge::{rel::RelPtr, PaddedAtomicU32};
 
 /// Bipartite buffer implementation.
 ///
@@ -21,13 +20,10 @@ use crate::bridge::rel::RelPtr;
 pub struct BipBuffer {
     buf: RelPtr<u8>,
     len: u32,
-    lock: CachePaddedAtomicU32,
-    w: CachePaddedAtomicU32,
-    r: CachePaddedAtomicU32,
+    lock: PaddedAtomicU32,
+    w: PaddedAtomicU32,
+    r: PaddedAtomicU32,
 }
-
-#[repr(C, align(128))]
-struct CachePaddedAtomicU32(AtomicU32);
 
 #[derive(Debug, thiserror::Error)]
 pub enum WriteError {
@@ -46,9 +42,9 @@ impl BipBuffer {
         Self {
             buf: unsafe { RelPtr::new(dangling, dangling.cast()) },
             len: 0,
-            lock: CachePaddedAtomicU32::new(0),
-            w: CachePaddedAtomicU32::new(0),
-            r: CachePaddedAtomicU32::new(0),
+            lock: PaddedAtomicU32::new(0),
+            w: PaddedAtomicU32::new(0),
+            r: PaddedAtomicU32::new(0),
         }
     }
 
@@ -236,25 +232,5 @@ unsafe fn write_leb128(mut cursor: NonNull<u8>, mut x: u32) {
         }
         *byte = (x & 0x7f) as u8;
         x >>= 7;
-    }
-}
-
-impl CachePaddedAtomicU32 {
-    const fn new(value: u32) -> Self {
-        Self(AtomicU32::new(value))
-    }
-}
-
-impl Deref for CachePaddedAtomicU32 {
-    type Target = AtomicU32;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl DerefMut for CachePaddedAtomicU32 {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
     }
 }
