@@ -1,5 +1,11 @@
 use std::{
-    ffi::c_void, io, mem, panic::UnwindSafe, process::Command, ptr::NonNull, sync::LazyLock,
+    ffi::c_void,
+    io, mem,
+    ops::{Deref, DerefMut},
+    panic::UnwindSafe,
+    process::Command,
+    ptr::NonNull,
+    sync::{atomic::AtomicU32, LazyLock},
 };
 
 use me3_env::{deserialize_from_env, serialize_into_command, EnvVars};
@@ -229,6 +235,29 @@ impl<F: Fn(Box<str>) -> MsgToParent + Clone> io::Write for LogWriter<F> {
     fn flush(&mut self) -> io::Result<()> {
         // Could send `MsgToParent::Flush` here but `recv_loop` already does so automatically.
         Ok(())
+    }
+}
+
+#[repr(C, align(128))]
+struct PaddedAtomicU32(AtomicU32);
+
+impl PaddedAtomicU32 {
+    pub const fn new(value: u32) -> Self {
+        Self(AtomicU32::new(value))
+    }
+}
+
+impl Deref for PaddedAtomicU32 {
+    type Target = AtomicU32;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for PaddedAtomicU32 {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
     }
 }
 
