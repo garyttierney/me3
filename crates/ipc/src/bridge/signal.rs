@@ -1,118 +1,71 @@
-use std::sync::atomic::{fence, AtomicU32, Ordering};
-
-use windows::{
-    core::{Error as WinError, PCWSTR},
-    Win32::{
-        Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0},
-        System::Threading::{CreateEventW, ResetEvent, SetEvent, WaitForSingleObject, INFINITE},
-    },
+use std::{
+    hint, sync::atomic::{AtomicBool, Ordering}, thread, time::Duration,
 };
 
-use crate::bridge::INHERIT_HANDLE;
+use crate::bridge::PaddedAtomicU32;
 
 /// Multiple producers, single consumer signal.
 ///
 /// Misusing it (having multiple consumers) is not unsafe but may lead to deadlocks.
-#[repr(C, align(128))]
+#[repr(C)]
 pub struct MpscSignal {
-    notify_count: AtomicU32,
-    handle: HANDLE,
+    notify_count: PaddedAtomicU32,
 }
 
 /// Single producer, multiple consumers signal.
 ///
 /// Misusing it (having multiple producers) is not unsafe but may lead to deadlocks.
-#[repr(C, align(128))]
+#[repr(C)]
 pub struct SpmcSignal {
-    asleep: AtomicU32,
-    handle: HANDLE,
+    asleep: PaddedAtomicU32,
+    is_signaled: AtomicBool,
 }
 
 impl MpscSignal {
     pub fn new() -> Self {
-        let handle = unsafe {
-            CreateEventW(INHERIT_HANDLE, false, false, PCWSTR::null()).expect("CreateEventW failed")
-        };
-
         Self {
-            notify_count: AtomicU32::new(1),
-            handle,
+            notify_count: PaddedAtomicU32::new(1),
         }
     }
 
-    pub fn notify(&self) -> Result<(), WinError> {
+    pub fn notify(&self) {
         if self.notify_count.fetch_add(1, Ordering::AcqRel) != 0 {
-            return Ok(());
+            return;
         }
-        unsafe { SetEvent(self.handle) }
     }
 
-    pub fn wait(&self) -> Result<(), WinError> {
-        if self.notify_count.fetch_sub(1, Ordering::AcqRel) != 1 {
-            return Ok(());
-        }
-        match unsafe { WaitForSingleObject(self.handle, INFINITE) } {
-            WAIT_OBJECT_0 => Ok(()),
-            _ => Err(WinError::from_thread()),
+    pub fn wait(&self) {
+        if self.notify_count.fetch_sub(1, Ordering::AcqRel) == 1 {
+            while self.notify_count.load(Ordering::Acquire) == 0 {
+                thread::sleep(Duration::from_millis(1));
+            }
         }
     }
 }
 
 impl SpmcSignal {
     pub fn new() -> Self {
-        // This event is manual reset since we want to wake up multiple threads.
-        let handle = unsafe {
-            CreateEventW(INHERIT_HANDLE, true, false, PCWSTR::null()).expect("CreateEventW failed")
-        };
-
         Self {
-            asleep: AtomicU32::new(0),
-            handle,
+            asleep: PaddedAtomicU32::new(0),
+            is_signaled: AtomicBool::new(false),
         }
     }
 
-    pub fn notify(&self) -> Result<(), WinError> {
-        if self.asleep.load(Ordering::Acquire) == 0 {
-            // No threads are sleeping
-            return Ok(());
+    pub fn notify(&self) {
+        if self.asleep.load(Ordering::Acquire) != 0 {
+            self.is_signaled.store(true, Ordering::Release);
         }
-        unsafe { SetEvent(self.handle) }
     }
 
-    pub fn wait(&self) -> Result<(), WinError> {
-        let _ = self.asleep.fetch_add(1, Ordering::Relaxed);
-        if unsafe { WaitForSingleObject(self.handle, INFINITE) != WAIT_OBJECT_0 } {
-            return Err(WinError::from_thread());
-        }
-        if self.asleep.fetch_sub(1, Ordering::Release) != 1 {
-            // Other threads are sleeping.
-            return Ok(());
-        }
-        fence(Ordering::Acquire);
-        unsafe { ResetEvent(self.handle) }
-    }
-}
+    pub fn wait(&self) {
+        let _ = self.asleep.fetch_add(1, Ordering::Release);
 
-impl Drop for MpscSignal {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.handle);
+        while !self.is_signaled.load(Ordering::Acquire) {
+            hint::spin_loop();
+        }
+
+        if self.asleep.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.is_signaled.store(false, Ordering::Release);
         }
     }
 }
-
-impl Drop for SpmcSignal {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.handle);
-        }
-    }
-}
-
-unsafe impl Send for MpscSignal {}
-
-unsafe impl Sync for MpscSignal {}
-
-unsafe impl Send for SpmcSignal {}
-
-unsafe impl Sync for SpmcSignal {}

@@ -14,7 +14,6 @@ use rkyv::{
     util::AlignedVec,
     Archive, Deserialize, Serialize,
 };
-use windows::core::Error as WinError;
 
 use crate::{
     bridge::{
@@ -39,9 +38,6 @@ pub struct RecvSpanGuard<'a, T, E> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SendError<E = rancor::Error> {
-    #[error(transparent)]
-    Os(#[from] WinError),
-
     #[error("failed to send message: {0}")]
     Write(#[from] WriteError),
 
@@ -51,9 +47,6 @@ pub enum SendError<E = rancor::Error> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RecvError<E = rancor::Error> {
-    #[error(transparent)]
-    Os(#[from] WinError),
-
     #[error("failed to deserialize message: {0}")]
     Deserialize(E),
 }
@@ -92,7 +85,7 @@ impl Channel {
     {
         // Push the message and let the receiver know.
         self.push_msg(msg)?;
-        self.has_messages.notify()?;
+        self.has_messages.notify();
         Ok(())
     }
 
@@ -133,7 +126,7 @@ impl Channel {
         E: Source,
     {
         let message = loop {
-            self.has_messages.wait()?;
+            self.has_messages.wait();
 
             // SAFETY: upheld by caller.
             let result = unsafe {
@@ -148,7 +141,7 @@ impl Channel {
             }
         };
 
-        self.has_capacity.notify()?;
+        self.has_capacity.notify();
 
         message
     }
@@ -164,7 +157,7 @@ impl Channel {
         loop {
             match self.queue.write(&bytes) {
                 Ok(()) => return Ok(()),
-                Err(WriteError::Full) => self.has_capacity.wait()?,
+                Err(WriteError::Full) => self.has_capacity.wait(),
                 Err(e) => return Err(e.into()),
             }
         }
