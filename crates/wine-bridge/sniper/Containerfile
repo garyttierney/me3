@@ -1,0 +1,14 @@
+FROM registry.gitlab.steamos.cloud/steamrt/sniper/sdk as sniper
+
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- --yes \
+    --default-host x86_64-unknown-linux-gnu --profile minimal
+
+ENV PATH=/root/.cargo/bin:$PATH
+
+COPY .. /sniper
+WORKDIR /sniper
+
+RUN cargo build -v --lib --release
+
+FROM scratch
+COPY --from=sniper sniper/target/release/libme3_wine_bridge.so /

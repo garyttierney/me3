@@ -1,0 +1,10 @@
+[package]
+name = "me3-wine-bridge-sniper"
+version = "0.13.0"
+edition = "2024"
+
+[lib]
+name = "me3_wine_bridge"
+crate-type = ["cdylib"]
+
+[dependencies]
