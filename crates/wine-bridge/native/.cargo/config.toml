@@ -1,0 +1,11 @@
+[build]
+target = "x86_64-unknown-linux-gnu"
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = [
+    "-Clinker=rust-lld",
+    "-Clink-arg=--sysroot=../com.valvesoftware.SteamRuntime.Sdk-amd64,i386-sniper-sysroot",
+    "-L=/lib/x86_64-linux-gnu",
+    "-L=/usr/lib/x86_64-linux-gnu",
+    "-L=/usr/lib/gcc/x86_64-linux-gnu/10",
+]

@@ -12,6 +12,8 @@ members = [
   "crates/telemetry",
   "crates/xtask",
   "crates/binary-analysis",
+  "crates/wine-bridge/native",
+  "crates/wine-bridge/wine",
 ]
 resolver = "2"
 

@@ -1,0 +1,15 @@
+[package]
+name = "me3-wine-bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+
+[lints]
+workspace = true

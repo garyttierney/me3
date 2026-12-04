@@ -1863,6 +1863,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "me3-wine-bridge"
+version = "0.6.0-prerelease"
+
+[[package]]
+name = "me3-wine-bridge-native"
+version = "0.6.0-prerelease"
+
+[[package]]
 name = "me3_telemetry"
 version = "0.13.0"
 dependencies = [
