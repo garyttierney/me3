@@ -8,13 +8,15 @@ pub trait EnvVars {
     const PREFIX: &'static str;
 }
 
+impl<T: EnvVars> EnvVars for &T {
+    const PREFIX: &'static str = T::PREFIX;
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TelemetryVars {
     pub enabled: bool,
 
     pub log_file_path: PathBuf,
-
-    pub monitor_pipe_path: PathBuf,
 
     pub trace_id: Option<String>,
 }
@@ -32,8 +34,6 @@ pub struct LauncherVars {
 
     /// Path to the me3 that should be attached to the game.
     pub host_dll: PathBuf,
-
-    pub host_config_path: PathBuf,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

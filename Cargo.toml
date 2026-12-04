@@ -13,7 +13,7 @@ members = [
   "crates/xtask",
   "crates/binary-analysis",
 ]
-resolver = "2"
+resolver = "3"
 
 [workspace.package]
 version = "0.6.0-prerelease"
@@ -23,7 +23,12 @@ repository = "https://github.com/garyttierney/me3"
 license = "MIT OR Apache-2.0"
 
 [workspace.metadata.vendor-filter]
-platforms = ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu"]
+platforms = [
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+  "x86_64-pc-windows-msvc",
+  "x86_64-pc-windows-gnu",
+]
 
 [workspace.lints.rust]
 unused = "warn"
@@ -42,7 +47,9 @@ directories = "6"
 expect-test = "1"
 eyre = { version = "0.6", default-features = false }
 from-singleton = "3"
+indexmap = { version = "2.14.0", features = ["serde"] }
 is-terminal = "0.4"
+libc = "0.2"
 me3-binary-analysis = { path = "crates/binary-analysis" }
 me3-env = { path = "crates/env" }
 me3-ipc = { path = "crates/ipc" }
@@ -52,8 +59,8 @@ me3-mod-host-assets = { path = "crates/mod-host-assets" }
 me3-mod-host-types = { path = "crates/mod-host-types" }
 me3-mod-protocol = { path = "crates/mod-protocol" }
 me3-telemetry = { package = "me3_telemetry", path = "crates/telemetry" }
-memmap = "0.7"
 memchr = "2.8.2"
+memmap = "0.7"
 normpath = "1"
 pelite = "0.10"
 rayon = "1"
@@ -77,8 +84,8 @@ tracing-error = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 windows = "0.62"
+windows-sys = "0.61.2"
 xxhash-rust = { version = "0.8", features = ["std", "xxh3"] }
-indexmap = { version = "2.14.0", features = ["serde"] }
 
 [profile.dev.package."*"]
 opt-level = 3

@@ -2,7 +2,11 @@
 #![feature(tuple_trait)]
 #![feature(unboxed_closures)]
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::{
+    ffi::c_void,
+    ptr,
+    sync::{Arc, LazyLock, Mutex, OnceLock},
+};
 
 use eyre::OptionExt;
 use me3_binary_analysis::{dlrf, fd4_step::Fd4StepTables, rtti};
@@ -18,10 +22,15 @@ use me3_mod_host_types::dlrf::RuntimeClassEntry;
 use me3_telemetry::TelemetryConfig;
 use tracing::{error, info, instrument, warn, Span};
 use windows::Win32::{
+    Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL, NTSTATUS},
     Globalization::CP_UTF8,
     System::{
         Console::SetConsoleOutputCP,
         SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH},
+        Threading::{
+            GetCurrentProcess, GetThreadDescription, GetThreadId, ResumeThread,
+            THREAD_ACCESS_RIGHTS, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
+        },
     },
 };
 
@@ -100,6 +109,8 @@ fn on_attach(request: AttachRequest) -> AttachResult {
             Err(e) => warn!("error" = %e, "could not detect game version"),
         }
 
+        let main_thread = main_thread().ok_or_eyre("could not get main thread")?;
+
         ModHost::new(&attach_config)?.attach();
 
         dearxan(&attach_config)?;
@@ -139,6 +150,11 @@ fn on_attach(request: AttachRequest) -> AttachResult {
         })?;
 
         info!("Deferred me3 attach");
+
+        unsafe {
+            info!("Resuming main game thread...");
+            ResumeThread(main_thread);
+        }
 
         Ok(Attachment)
     })?;
@@ -257,6 +273,62 @@ fn dearxan(attach_config: &AttachConfig) -> Result<(), eyre::Error> {
     })
 }
 
+fn main_thread() -> Option<HANDLE> {
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        unsafe fn NtGetNextThread(
+            ProcessHandle: HANDLE,
+            ThreadHandle: HANDLE,
+            DesiredAccess: THREAD_ACCESS_RIGHTS,
+            HandleAttributes: u32,
+            Flags: u32,
+            NewThreadHandle: *mut HANDLE,
+        ) -> NTSTATUS;
+    }
+
+    static MAIN_THREAD: LazyLock<usize> = LazyLock::new(|| unsafe {
+        let process_handle = GetCurrentProcess();
+
+        let mut prev_thread = HANDLE::default();
+        let mut next_thread = HANDLE::default();
+
+        while NtGetNextThread(
+            process_handle,
+            prev_thread,
+            THREAD_QUERY_LIMITED_INFORMATION | THREAD_SUSPEND_RESUME,
+            0,
+            0,
+            &mut next_thread,
+        )
+        .is_ok()
+        {
+            let thread_id = GetThreadId(next_thread);
+
+            if let Ok(thread_name_ptr) = GetThreadDescription(next_thread)
+                && let Ok(thread_name) = {
+                    let name = thread_name_ptr.to_string();
+                    LocalFree(Some(HLOCAL(thread_name_ptr.as_ptr() as *mut c_void)));
+                    name
+                }
+                && thread_name.starts_with("MAIN#")
+                && thread_name[5..].parse() == Ok(thread_id)
+            {
+                break;
+            }
+
+            let _ = CloseHandle(prev_thread);
+            prev_thread = next_thread;
+        }
+
+        next_thread.0 as usize
+    });
+
+    match *MAIN_THREAD {
+        0 => None,
+        raw => Some(HANDLE(ptr::without_provenance_mut(raw))),
+    }
+}
+
 fn spawn_msg_thread() {
     std::thread::spawn(|| {
         let bridge = me3_ipc::bridge::to_parent().unwrap();
@@ -290,7 +362,7 @@ fn fulfill_request(bridge: &BridgeToParent, (id, req): (RequestId, Request)) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn DllMain(instance: usize, reason: u32, _: *mut usize) -> i32 {
+unsafe extern "system" fn DllMain(instance: usize, reason: u32, _: *mut usize) -> i32 {
     match reason {
         DLL_PROCESS_ATTACH => {
             #[cfg(coverage)]
@@ -299,6 +371,10 @@ pub extern "system" fn DllMain(instance: usize, reason: u32, _: *mut usize) -> i
             };
 
             let _ = INSTANCE.set(instance);
+
+            if main_thread().is_none() {
+                return 0;
+            }
 
             spawn_msg_thread();
         }

@@ -916,10 +916,11 @@ dependencies = [
 
 [[package]]
 name = "eyre"
-version = "0.6.12"
+version = "0.6.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7cd915d99f24784cdc19fd37ef22b97e3ff0ae756c7e492e9fbfe897d61e2aec"
+checksum = "c08309dbcc659c5549a24ddb9b27027640641b282ef5768267c7e675558986a3"
 dependencies = [
+ "autocfg",
  "indenter",
  "once_cell",
 ]
@@ -1688,9 +1689,9 @@ checksum = "bcc35a38544a891a5f7c865aca548a982ccb3b8650a5b06d0fd33a10283c56fc"
 
 [[package]]
 name = "libloading"
-version = "0.9.0"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "754ca22de805bb5744484a5b151a9e1a8e837d5dc232c2d7d8c2e3492edc8b60"
+checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
 dependencies = [
  "cfg-if",
  "windows-link 0.2.1",
@@ -1801,6 +1802,7 @@ dependencies = [
  "keyvalues-serde",
  "libc",
  "me3-env",
+ "me3-ipc",
  "me3-launcher-attach-protocol",
  "me3-mod-protocol",
  "me3_telemetry",
@@ -1838,12 +1840,14 @@ dependencies = [
 name = "me3-ipc"
 version = "0.13.0"
 dependencies = [
+ "libc",
  "me3-env",
  "me3-launcher-attach-protocol",
  "rkyv",
  "serde",
+ "tempfile",
  "thiserror 2.0.18",
- "windows 0.62.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

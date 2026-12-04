@@ -1,12 +1,18 @@
-mod named_pipe;
 pub mod steam;
 pub mod strategy;
 
 use std::{
     fmt::Debug,
-    io::{BufRead, BufReader},
+    fs::{File, OpenOptions},
+    io::Write,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+    time::Duration,
 };
 
 use clap::{
@@ -15,27 +21,22 @@ use clap::{
 };
 use color_eyre::eyre::{eyre, OptionExt};
 use me3_env::{CommandExt, LauncherVars, TelemetryVars};
-use me3_launcher_attach_protocol::AttachConfig;
+use me3_ipc::{bridge, message::MsgToParent, request::Response};
+use me3_launcher_attach_protocol::{AttachConfig, AttachRequest};
 use me3_mod_protocol::{native::Native, package::Package};
 use normpath::PathExt;
 use serde::{Deserialize, Serialize};
 use steamlocate::{Library, SteamDir};
-use tempfile::NamedTempFile;
-use tracing::{error, info};
+use tracing::{debug, error, info};
 
 use crate::{
-    commands::{
-        launch::{
-            named_pipe::NamedPipe,
-            strategy::{compat_tool::CompatTools, LaunchStrategy},
-        },
-        profile::ProfileOptions,
-    },
+    commands::{launch::strategy::LaunchStrategy, profile::ProfileOptions},
     config::Config,
     db::{profile::Profile, DbContext},
     Game,
 };
 
+#[allow(unused)]
 fn remap_slr_path(path: impl AsRef<Path>) -> PathBuf {
     // <https://gitlab.steamos.cloud/steamrt/steam-runtime-tools/-/blob/4d85075e6240c839a3464fd97f22aa2253a9cea1/docs/shared-paths.md#never-shared>
     const NON_SHARED_PATHS: [&'static str; 4] = ["/usr", "/etc", "/bin", "/lib"];
@@ -346,7 +347,7 @@ fn create_launch_strategy(
     };
 
     let compat_tool_mapping = steam.compat_tool_mapping()?;
-    let compat_tools = CompatTools::new(steam.clone());
+    let compat_tools = strategy::compat_tool::CompatTools::new(steam.clone());
 
     let app_compat_tool = compat_tool_mapping
         .get(&app_id)
@@ -386,6 +387,7 @@ fn create_launch_strategy(
 
 pub enum GameExecutable {
     Custom(PathBuf),
+    #[allow(unused)]
     Steam {
         /// Steam installation this game was found in.
         steam: SteamDir,
@@ -425,26 +427,23 @@ pub fn launch(
         attach_config,
     } = args.parse_with_context(&db, &config)?;
 
+    // Set terminal window title. See console_codes(4)
+    print!("\x1B]0;me3 - {}\x07", profile.name());
+
     let bins_dir = config
         .windows_binaries_dir()
-        .ok_or_eyre("Can't find location of windows-binaries-dir")?;
+        .ok_or_eyre("Can't find location of windows-binaries-dir")?
+        .normalize()?
+        .into_path_buf();
+
+    #[cfg(target_os = "linux")]
+    let bins_dir = remap_slr_path(bins_dir);
 
     let app_id = game.app_id();
-    let launcher_path = if cfg!(target_os = "linux") {
-        remap_slr_path(bins_dir.join("me3-launcher.exe"))
-    } else {
-        bins_dir.join("me3-launcher.exe")
-    };
-
-    let dll_path = if cfg!(target_os = "linux") {
-        remap_slr_path(bins_dir.join("me3_mod_host.dll"))
-    } else {
-        bins_dir.join("me3_mod_host.dll")
-    };
 
     let game_executable = game_options
         .exe
-        .map(|path| Ok::<_, color_eyre::Report>(GameExecutable::Custom(path)))
+        .map(|path| color_eyre::eyre::Ok(GameExecutable::Custom(path)))
         .unwrap_or_else(|| {
             let steam_dir = config.steam_dir()?;
             let (app, library) = steam_dir.find_app(app_id)?.ok_or_eyre(
@@ -464,40 +463,39 @@ pub fn launch(
         })?;
 
     let launch_strategy = create_launch_strategy(&config, &game, &game_executable, &attach_config)?;
-    let mut injector_command = launch_strategy.build_command(&launcher_path, vec![])?;
 
-    let attach_config_dir = config.cache_dir().unwrap_or(Box::from(Path::new(".")));
-    std::fs::create_dir_all(&attach_config_dir)?;
-    let attach_config_file = NamedTempFile::new_in(&attach_config_dir)?;
+    let mut launcher_args = vec![];
+    if attach_config.skip_steam_init {
+        launcher_args.push("--skip-steam-init".into());
+    }
 
-    std::fs::write(&attach_config_file, toml::to_string_pretty(&attach_config)?)?;
-    info!(?attach_config_file, ?attach_config, "wrote attach config");
-
-    let mut monitor_pipe = NamedPipe::create()?;
-    info!(path = ?monitor_pipe.path(), "monitor pipe created");
+    let launcher_path = bins_dir.join("me3-launcher.exe");
+    let mut injector_command = launch_strategy.build_command(&launcher_path, launcher_args)?;
 
     let log_file_path = db.logs.create_log_file(profile.name())?;
+    let _ = std::fs::copy(tmp_log_file_path, &log_file_path);
 
     info!(?log_file_path, "created log file");
 
-    let _ = std::fs::copy(tmp_log_file_path, &log_file_path);
+    let log_file = OpenOptions::new()
+        .create(false)
+        .append(true)
+        .open(&log_file_path)?;
+
+    debug!("opened log file");
+
+    let bridge = Arc::new(bridge::to_child(32, &mut injector_command)?);
+    spawn_msg_thread(bridge.clone(), log_file);
+
     let launcher_vars = LauncherVars {
         argv: args.game_args.clone(),
         exe: game_executable.as_ref().to_path_buf(),
-        host_dll: dll_path,
-        host_config_path: attach_config_file.path().to_path_buf(),
+        host_dll: bins_dir.join("me3_mod_host.dll"),
     };
-
-    #[cfg(target_os = "windows")]
-    let monitor_pipe_path = monitor_pipe.path().normalize_virtually()?.into_path_buf();
-
-    #[cfg(not(target_os = "windows"))]
-    let monitor_pipe_path = monitor_pipe.path().normalize()?.into_path_buf();
 
     let telemetry_vars = TelemetryVars {
         enabled: config.options.crash_reporting.unwrap_or_default(),
         log_file_path: log_file_path.normalize()?.into_path_buf(),
-        monitor_pipe_path,
         trace_id: me3_telemetry::trace_id(),
     };
 
@@ -513,62 +511,61 @@ pub fn launch(
         .stderr(Stdio::null());
 
     info!(?injector_command, "running injector command");
-    // Set terminal window title. See console_codes(4)
-    print!("\x1B]0;me3 - {}\x07", profile.name());
 
-    let (tx, rx) = std::sync::mpsc::channel();
     let mut launcher_proc = injector_command.spawn()?;
 
-    let ctrl_c_tx = tx.clone();
-    ctrlc::set_handler(move || {
-        let _ = ctrl_c_tx.send(None);
-    })?;
-
-    let monitor_open_tx = tx.clone();
-    std::thread::spawn(move || {
-        monitor_pipe.disable_cleanup(true);
-        let _ = monitor_open_tx.send(Some(monitor_pipe.into_file().open()));
-    });
-
-    // Handle getting a CTRL+C before the monitor pipe is open
-    if let Some(monitor_pipe) = rx
-        .recv()
-        .unwrap()
-        .map(|m| m.expect("failed to open monitor pipe"))
-    {
-        let mut reader = BufReader::new(monitor_pipe);
-        let mut exit_code = None;
-
-        while rx.try_recv().is_err() {
-            exit_code = exit_code.or_else(|| {
-                launcher_proc
-                    .try_wait()
-                    .expect("error while checking status")
-            });
-
-            let mut line = String::new();
-
-            let read = reader.read_line(&mut line);
-
-            if let Err(error) = read {
-                error!(%error, "couldn't read log line from game");
-            }
-
-            if !line.is_empty() {
-                eprint!("{line}");
-            } else if exit_code.is_some() {
-                break;
-            }
-        }
+    if attach_config.suspend {
+        info!("Process will be suspended until a debugger is attached...");
     }
 
-    let _ = launcher_proc.kill();
+    bridge
+        .request(AttachRequest {
+            config: attach_config,
+        })?
+        .map_err(|e| eyre!(e.0))?;
+
+    let ctrlc_break = Arc::new(AtomicBool::new(false));
+    ctrlc::set_handler({
+        let ctrlc_break = ctrlc_break.clone();
+        move || ctrlc_break.store(true, Ordering::Relaxed)
+    })?;
+
+    while !ctrlc_break.load(Ordering::Relaxed) {
+        if let Some(status) = launcher_proc.try_wait()? {
+            debug!(code = status.code(), "launcher exited");
+            break;
+        }
+
+        thread::sleep(Duration::from_millis(10));
+    }
 
     if args.diagnostics {
         open::that_detached(&*log_file_path)?;
     }
 
     Ok(())
+}
+
+fn spawn_msg_thread(bridge: Arc<bridge::BridgeToChild>, mut log_file: File) {
+    std::thread::spawn(move || {
+        let recv_span = bridge.enter_recv_span().unwrap();
+
+        loop {
+            let msg = match recv_span.recv() {
+                Ok(msg) => msg,
+                Err(error) => {
+                    error!(%error, "failed to receive message");
+                    continue;
+                }
+            };
+
+            match msg {
+                MsgToParent::Response(res) => Response::forward(res),
+                MsgToParent::ConsoleLog(s) => eprint!("{s}"),
+                MsgToParent::FileLog(s) => _ = log_file.write_all(s.as_bytes()),
+            }
+        }
+    });
 }
 
 #[cfg(test)]

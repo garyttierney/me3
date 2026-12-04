@@ -25,6 +25,7 @@ directories.workspace = true
 is-terminal.workspace = true
 keyvalues-serde = "0.2.2"
 me3-env.workspace = true
+me3-ipc.workspace = true
 me3-launcher-attach-protocol.workspace = true
 me3-mod-protocol.workspace = true
 me3-telemetry.workspace = true
@@ -58,7 +59,7 @@ ureq.workspace = true
 semver = "1.0.26"
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc.workspace = true
 
 [target.'cfg(target_env = "musl")'.dependencies]
 tikv-jemallocator.workspace = true
