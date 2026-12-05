@@ -12,6 +12,7 @@ members = [
   "crates/telemetry",
   "crates/xtask",
   "crates/binary-analysis",
+  "crates/wine-bridge",
   "crates/wine-bridge/sniper",
   "crates/wine-bridge/wine",
 ]
@@ -51,6 +52,8 @@ eyre = { version = "0.6", default-features = false }
 from-singleton = "3"
 indexmap = { version = "2.14.0", features = ["serde"] }
 is-terminal = "0.4"
+libc = "0.2"
+libloading = "0.9.1"
 me3-binary-analysis = { path = "crates/binary-analysis" }
 me3-env = { path = "crates/env" }
 me3-ipc = { path = "crates/ipc" }
@@ -60,8 +63,9 @@ me3-mod-host-assets = { path = "crates/mod-host-assets" }
 me3-mod-host-types = { path = "crates/mod-host-types" }
 me3-mod-protocol = { path = "crates/mod-protocol" }
 me3-telemetry = { package = "me3_telemetry", path = "crates/telemetry" }
-me3-wine-bridge = { path = "crates/wine-bridge/wine" }
+me3-wine-bridge = { path = "crates/wine-bridge" }
 me3-wine-bridge-sniper = { path = "crates/wine-bridge/sniper" }
+me3-wine-bridge-wine = { path = "crates/wine-bridge/wine" }
 memchr = "2.8.2"
 memmap = "0.7"
 normpath = "1"
@@ -86,6 +90,7 @@ tracing-error = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false }
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 windows = "0.62"
+windows-sys = "0.61.2"
 xxhash-rust = { version = "0.8", features = ["std", "xxh3"] }
 
 [profile.dev.package."*"]

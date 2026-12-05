@@ -1,5 +1,5 @@
 [package]
-name = "me3-wine-bridge"
+name = "me3-wine-bridge-wine"
 version = "0.13.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -8,10 +8,17 @@ license.workspace = true
 publish = false
 
 [lib]
+name = "me3_wine_bridge"
 crate-type = ["cdylib"]
 
 [dependencies]
+me3-wine-bridge.workspace = true
 me3-wine-bridge-sniper.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemServices",
+] }
 
 [lints]
 workspace = true

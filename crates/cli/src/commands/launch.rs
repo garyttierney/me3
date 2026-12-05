@@ -429,22 +429,14 @@ pub fn launch(
         .windows_binaries_dir()
         .ok_or_eyre("Can't find location of windows-binaries-dir")?;
 
-    let app_id = game.app_id();
-    let launcher_path = if cfg!(target_os = "linux") {
-        remap_slr_path(bins_dir.join("me3-launcher.exe"))
-    } else {
-        bins_dir.join("me3-launcher.exe")
-    };
+    #[cfg(target_os = "linux")]
+    let bins_dir = remap_slr_path(bins_dir);
 
-    let dll_path = if cfg!(target_os = "linux") {
-        remap_slr_path(bins_dir.join("me3_mod_host.dll"))
-    } else {
-        bins_dir.join("me3_mod_host.dll")
-    };
+    let app_id = game.app_id();
 
     let game_executable = game_options
         .exe
-        .map(|path| Ok::<_, color_eyre::Report>(GameExecutable::Custom(path)))
+        .map(|path| color_eyre::eyre::Ok(GameExecutable::Custom(path)))
         .unwrap_or_else(|| {
             let steam_dir = config.steam_dir()?;
             let (app, library) = steam_dir.find_app(app_id)?.ok_or_eyre(
@@ -464,6 +456,8 @@ pub fn launch(
         })?;
 
     let launch_strategy = create_launch_strategy(&config, &game, &game_executable, &attach_config)?;
+
+    let launcher_path = bins_dir.join("me3-launcher.exe");
     let mut injector_command = launch_strategy.build_command(&launcher_path, vec![])?;
 
     let attach_config_dir = config.cache_dir().unwrap_or(Box::from(Path::new(".")));
@@ -481,6 +475,8 @@ pub fn launch(
     info!(?log_file_path, "created log file");
 
     let _ = std::fs::copy(tmp_log_file_path, &log_file_path);
+
+    let dll_path = bins_dir.join("me3_mod_host.dll");
     let launcher_vars = LauncherVars {
         argv: args.game_args.clone(),
         exe: game_executable.as_ref().to_path_buf(),

@@ -1,7 +1,7 @@
 use std::{
     ffi::c_void,
     io::Write,
-    iter, mem,
+    mem,
     os::windows::{
         ffi::OsStrExt,
         io::{AsHandle, AsRawHandle, OwnedHandle},
@@ -17,10 +17,10 @@ use eyre::{eyre, Context};
 use me3_env::{deserialize_from_env, serialize_into_command, TelemetryVars};
 use me3_ipc::{bridge::BridgeToChild, message::MsgToParent, request::Response};
 use me3_launcher_attach_protocol::{AttachRequest, Attachment};
-use tracing::{error, info, instrument};
+use tracing::{debug, error, info, instrument};
 use tracing_subscriber::fmt::MakeWriter;
 use windows::{
-    core::{s, w, Error as WinError},
+    core::{s, w, Error as WinError, PCWSTR},
     Win32::{
         Foundation::{CloseHandle, ERROR_ELEVATION_REQUIRED, HANDLE, WAIT_OBJECT_0, WIN32_ERROR},
         System::{
@@ -28,8 +28,8 @@ use windows::{
             LibraryLoader::{GetModuleHandleW, GetProcAddress},
             Memory::{VirtualAllocEx, MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE},
             Threading::{
-                CreateRemoteThread, ResumeThread, TerminateProcess, WaitForSingleObject,
-                CREATE_SUSPENDED, INFINITE,
+                CreateRemoteThread, GetThreadId, SetThreadDescription, TerminateProcess,
+                WaitForSingleObject, CREATE_SUSPENDED, INFINITE,
             },
         },
     },
@@ -131,7 +131,17 @@ impl Game {
             let process_handle = process_handle?;
             let attach_inner = || {
                 let thread_handle = thread_handle?;
-                info!(pid, "attaching to process");
+                let thread_handle = HANDLE(thread_handle.as_raw_handle());
+                let tid = unsafe { GetThreadId(thread_handle) };
+
+                info!(pid, tid, "attaching to process");
+
+                let thread_name = format!("MAIN#{tid:08x}");
+                unsafe {
+                    let name = thread_name.encode_utf16().chain([0]).collect::<Vec<_>>();
+                    SetThreadDescription(thread_handle, PCWSTR(name.as_ptr()))?;
+                }
+                debug!(thread_name, "renamed main thread");
 
                 inject_dll(&process_handle, &dll_path).wrap_err("failed to inject mod host DLL")?;
 
@@ -141,14 +151,11 @@ impl Game {
 
                 let response = bridge.request(attach_request)?.map_err(|e| eyre!(e.0))?;
 
-                unsafe {
-                    ResumeThread(HANDLE(thread_handle.as_raw_handle()));
-                }
-
                 info!("Successfully attached");
 
                 Ok(response)
             };
+
             attach_inner().inspect_err(move |e| unsafe {
                 tracing::error!(?e, "attach failed");
                 let _ = TerminateProcess(HANDLE(process_handle.as_raw_handle()), 1);
@@ -192,7 +199,7 @@ fn inject_dll(process: &OwnedHandle, path: &Path) -> LauncherResult<()> {
     let path = path
         .as_os_str()
         .encode_wide()
-        .chain(iter::once(b'\0' as u16))
+        .chain([0])
         .collect::<Vec<_>>();
 
     unsafe {

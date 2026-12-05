@@ -2,7 +2,7 @@
 
 : "${DESTDIR:=target/x86_64-pc-windows-msvc/release}"
 
-cargo build -v --release --target x86_64-pc-windows-msvc -p me3-wine-bridge -Z unstable-options --artifact-dir="$DESTDIR"
+cargo build -v --release --target x86_64-pc-windows-msvc -p me3-wine-bridge-wine -Z unstable-options --artifact-dir="$DESTDIR"
 dd if=crates/wine-bridge/wine/winesig.bin of="$DESTDIR/me3_wine_bridge.dll" seek=64 bs=1 conv=notrunc
 
 podman build --output type=local,dest="$DESTDIR" crates/wine-bridge/sniper

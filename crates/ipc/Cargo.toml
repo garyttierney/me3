@@ -13,10 +13,16 @@ me3-launcher-attach-protocol.workspace = true
 rkyv.workspace = true
 serde = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
-windows = { workspace = true, features = [
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+me3-wine-bridge.workspace = true
+windows-sys = { workspace = true, features = [
     "Win32_Security",
+    "Win32_System_LibraryLoader",
     "Win32_System_Memory",
-    "Win32_System_Threading",
 ] }
 
 [lints]

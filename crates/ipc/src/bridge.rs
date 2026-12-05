@@ -1,31 +1,21 @@
 use std::{
-    ffi::c_void,
     io, mem,
     ops::{Deref, DerefMut},
     panic::UnwindSafe,
     process::Command,
-    ptr::NonNull,
-    sync::{atomic::AtomicU32, LazyLock},
+    sync::{atomic::AtomicU32, Arc, LazyLock},
 };
 
-use me3_env::{deserialize_from_env, serialize_into_command, EnvVars};
+use me3_env::{deserialize_from_env, serialize_into_command};
 use rkyv::rancor;
-use windows::{
-    core::{Error as WinError, BOOL, PCWSTR},
-    Win32::{
-        Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
-        Security::SECURITY_ATTRIBUTES,
-        System::Memory::{
-            CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
-            MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
-        },
-    },
-};
 
 pub(crate) use crate::bridge::channel::SendError;
 pub use crate::bridge::channel::{RecvError, RecvSpanGuard, SpanError};
 use crate::{
-    bridge::shared::SharedBridge,
+    bridge::{
+        mapping::{FileMapping, FileView},
+        shared::SharedBridge,
+    },
     message::{MsgToChild, MsgToParent},
     request::{
         convert::{ConvertRequest, ConvertResponse},
@@ -35,6 +25,7 @@ use crate::{
 
 mod buffer;
 mod channel;
+mod mapping;
 mod rel;
 mod shared;
 mod signal;
@@ -64,7 +55,7 @@ pub struct BridgeToChild {
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum BridgeError {
     #[error(transparent)]
-    Os(#[from] WinError),
+    Os(Arc<io::Error>),
 
     #[error("JSON deserialization error: {0}")]
     Json(Box<str>),
@@ -238,6 +229,12 @@ impl<F: Fn(Box<str>) -> MsgToParent + Clone> io::Write for LogWriter<F> {
     }
 }
 
+impl From<io::Error> for BridgeError {
+    fn from(error: io::Error) -> Self {
+        Self::Os(Arc::new(error))
+    }
+}
+
 #[repr(C, align(128))]
 struct PaddedAtomicU32(AtomicU32);
 
@@ -258,94 +255,6 @@ impl Deref for PaddedAtomicU32 {
 impl DerefMut for PaddedAtomicU32 {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
-    }
-}
-
-#[repr(C)]
-#[derive(serde::Serialize, serde::Deserialize)]
-struct FileMapping {
-    handle: usize,
-    size: usize,
-}
-
-#[repr(C)]
-struct FileView {
-    ptr: NonNull<c_void>,
-    size: usize,
-}
-
-impl FileMapping {
-    fn open(size: usize) -> Result<Self, WinError> {
-        // `INHERIT_HANDLE` so the child process can use the handle directly.
-        let handle = unsafe {
-            CreateFileMappingW(
-                INVALID_HANDLE_VALUE,
-                INHERIT_HANDLE,
-                PAGE_READWRITE,
-                (size >> 32) as u32,
-                size as u32,
-                PCWSTR::null(),
-            )?
-        };
-
-        Ok(Self {
-            handle: handle.0 as usize,
-            size,
-        })
-    }
-
-    fn to_view(&self) -> Result<FileView, WinError> {
-        let size = self.size;
-
-        // Non-null or bail.
-        let ptr = unsafe {
-            NonNull::new(MapViewOfFile(self.handle(), FILE_MAP_ALL_ACCESS, 0, 0, size).Value)
-                .ok_or_else(WinError::from_thread)?
-        };
-
-        Ok(FileView { ptr, size })
-    }
-
-    fn handle(&self) -> HANDLE {
-        HANDLE(self.handle as *mut c_void)
-    }
-}
-
-impl FileView {
-    fn as_slice(&self) -> NonNull<[u8]> {
-        NonNull::slice_from_raw_parts(self.ptr.cast(), self.size)
-    }
-}
-
-const INHERIT_HANDLE: Option<*const SECURITY_ATTRIBUTES> = Some(&SECURITY_ATTRIBUTES {
-    nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-    lpSecurityDescriptor: std::ptr::null_mut(),
-    bInheritHandle: BOOL(1),
-});
-
-impl EnvVars for FileMapping {
-    const PREFIX: &'static str = "ME3_BRIDGE_FILE_";
-}
-
-impl EnvVars for &FileMapping {
-    const PREFIX: &'static str = "ME3_BRIDGE_FILE_";
-}
-
-impl Drop for FileMapping {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.handle());
-        }
-    }
-}
-
-impl Drop for FileView {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
-                Value: self.ptr.as_ptr(),
-            });
-        }
     }
 }
 

@@ -1590,9 +1590,9 @@ checksum = "bcc35a38544a891a5f7c865aca548a982ccb3b8650a5b06d0fd33a10283c56fc"
 
 [[package]]
 name = "libloading"
-version = "0.9.0"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "754ca22de805bb5744484a5b151a9e1a8e837d5dc232c2d7d8c2e3492edc8b60"
+checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
 dependencies = [
  "cfg-if",
  "windows-link 0.2.1",
@@ -1733,12 +1733,14 @@ dependencies = [
 name = "me3-ipc"
 version = "0.13.0"
 dependencies = [
+ "libc",
  "me3-env",
  "me3-launcher-attach-protocol",
+ "me3-wine-bridge",
  "rkyv",
  "serde",
  "thiserror 2.0.18",
- "windows 0.62.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1867,7 +1869,7 @@ dependencies = [
 name = "me3-wine-bridge"
 version = "0.13.0"
 dependencies = [
- "me3-wine-bridge-sniper",
+ "libloading",
 ]
 
 [[package]]
@@ -1875,6 +1877,15 @@ name = "me3-wine-bridge-sniper"
 version = "0.13.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "me3-wine-bridge-wine"
+version = "0.13.0"
+dependencies = [
+ "me3-wine-bridge",
+ "me3-wine-bridge-sniper",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

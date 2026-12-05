@@ -162,6 +162,7 @@ impl CompatToolLaunchStrategy {
         tool_paths: Vec<String>,
         app_id: u32,
         base_dirs: Vec<PathBuf>,
+        dll_path: &Path,
     ) -> color_eyre::Result<()> {
         // <https://gitlab.steamos.cloud/steamrt/steam-runtime-tools/-/blob/main/docs/steam-compat-tool-interface.md>
         command.env("STEAM_COMPAT_CLIENT_INSTALL_PATH", steam.path());
@@ -220,6 +221,16 @@ impl CompatToolLaunchStrategy {
         }
 
         command.env("LD_PRELOAD", ld_preload);
+
+        let mut winedllpath = dll_path.to_owned().into_os_string();
+
+        if let Some(existing_winedllpath) = std::env::var_os("WINEDLLPATH") {
+            winedllpath.push(":");
+            winedllpath.push(&existing_winedllpath);
+        }
+
+        command.env("WINEDLLPATH", winedllpath);
+
         Ok(())
     }
 }
@@ -291,7 +302,8 @@ impl LaunchStrategy for CompatToolLaunchStrategy {
         command.arg("--");
         command.args(exe_args);
 
-        base_dirs.push(exe.parent().unwrap().to_path_buf());
+        let bins_dir = exe.parent().unwrap();
+        base_dirs.push(bins_dir.to_path_buf());
 
         Self::setup_steam_linux_runtime_env(
             &mut command,
@@ -301,7 +313,9 @@ impl LaunchStrategy for CompatToolLaunchStrategy {
             tool_paths,
             app_id,
             base_dirs,
+            bins_dir,
         )?;
+
         Ok(command)
     }
 }
