@@ -6,4 +6,4 @@ cargo build -v --release --target x86_64-pc-windows-msvc -p me3-wine-bridge -Z u
 dd if=crates/wine-bridge/wine/winesig.bin of="$DESTDIR/me3_wine_bridge.dll" seek=64 bs=1 conv=notrunc
 
 podman build --output type=local,dest="$DESTDIR" crates/wine-bridge/sniper
-mv -f "$DESTDIR/libme3_wine_bridge.so" "$DESTDIR/me3_wine_bridge.so"
+mv -f "$DESTDIR/libme3_wine_bridge_sniper.so" "$DESTDIR/me3_wine_bridge.so"

@@ -5,11 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
+publish = false
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
+me3-wine-bridge-sniper.workspace = true
 
 [lints]
 workspace = true

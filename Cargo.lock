@@ -1865,6 +1865,16 @@ dependencies = [
 [[package]]
 name = "me3-wine-bridge"
 version = "0.13.0"
+dependencies = [
+ "me3-wine-bridge-sniper",
+]
+
+[[package]]
+name = "me3-wine-bridge-sniper"
+version = "0.13.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "me3_telemetry"

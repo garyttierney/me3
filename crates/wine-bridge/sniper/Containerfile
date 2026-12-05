@@ -11,4 +11,4 @@ WORKDIR /sniper
 RUN cargo build -v --lib --release
 
 FROM scratch
-COPY --from=sniper sniper/target/release/libme3_wine_bridge.so /
+COPY --from=sniper sniper/target/release/libme3_wine_bridge_sniper.so /

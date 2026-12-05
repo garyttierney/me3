@@ -4,7 +4,8 @@ version = "0.13.0"
 edition = "2024"
 
 [lib]
-name = "me3_wine_bridge"
-crate-type = ["cdylib"]
+name = "me3_wine_bridge_sniper"
+crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+libc = "0.2"
