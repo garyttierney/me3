@@ -1,6 +1,5 @@
 use std::{
     ffi::c_void,
-    io::Write,
     mem,
     os::windows::{
         ffi::OsStrExt,
@@ -9,16 +8,12 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Arc,
     thread::JoinHandle,
 };
 
 use eyre::{eyre, Context};
 use me3_env::{deserialize_from_env, serialize_into_command, TelemetryVars};
-use me3_ipc::{bridge::BridgeToChild, message::MsgToParent, request::Response};
-use me3_launcher_attach_protocol::{AttachRequest, Attachment};
-use tracing::{debug, error, info, instrument};
-use tracing_subscriber::fmt::MakeWriter;
+use tracing::{debug, info, instrument};
 use windows::{
     core::{s, w, Error as WinError, PCWSTR},
     Win32::{
@@ -37,13 +32,11 @@ use windows::{
 
 use crate::{
     wine::{is_running_wine, UnixEnvGuard},
-    writer::MakeWriterWrapper,
     LauncherResult,
 };
 
 pub struct Game {
     pub(crate) child: std::process::Child,
-    pub(crate) bridge: Arc<BridgeToChild>,
 }
 
 impl Game {
@@ -75,8 +68,6 @@ impl Game {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
 
-        let bridge = Arc::new(me3_ipc::bridge::to_child(32, &mut command)?);
-
         // Under Wine, when running the Proton steam.exe launcher wrapper, it will load the
         // steamclient DLL (which will in turn load the Linux steamclient). On successful API
         // initialization, it will set the Unix LC_ALL env var to "C", causing child process
@@ -103,26 +94,17 @@ impl Game {
             _ => e.into()
         })?;
 
-        Ok(Self { child, bridge })
+        Ok(Self { child })
     }
 
     /// Spawns a thread responsible for performing the attach request and resuming the game
     /// process.
     ///
     /// The thread kills the game process if attaching fails.
-    pub fn spawn_attach_thread(
-        &self,
-        dll_path: PathBuf,
-        console_log: MakeWriterWrapper,
-        file_log: MakeWriterWrapper,
-        attach_request: AttachRequest,
-    ) -> JoinHandle<LauncherResult<Attachment>> {
+    pub fn spawn_attach_thread(&self, dll_path: PathBuf) -> JoinHandle<LauncherResult<()>> {
         let pid = self.child.id();
         let thread_handle = self.child.main_thread_handle().try_clone_to_owned();
         let process_handle = self.child.as_handle().try_clone_to_owned();
-        let bridge = self.bridge.clone();
-
-        self.spawn_msg_thread(console_log, file_log);
 
         let span = tracing::info_span!("attach");
         std::thread::spawn(move || {
@@ -145,15 +127,9 @@ impl Game {
 
                 inject_dll(&process_handle, &dll_path).wrap_err("failed to inject mod host DLL")?;
 
-                if attach_request.config.suspend {
-                    info!("Process will be suspended until a debugger is attached...");
-                }
+                info!("Successfully injected mod host DLL");
 
-                let response = bridge.request(attach_request)?.map_err(|e| eyre!(e.0))?;
-
-                info!("Successfully attached");
-
-                Ok(response)
+                Ok(())
             };
 
             attach_inner().inspect_err(move |e| unsafe {
@@ -165,33 +141,6 @@ impl Game {
 
     pub fn join(mut self) {
         let _ = self.child.wait();
-    }
-
-    fn spawn_msg_thread(&self, console_log: MakeWriterWrapper, file_log: MakeWriterWrapper) {
-        let bridge = self.bridge.clone();
-        std::thread::spawn(move || {
-            let recv_span = bridge.enter_recv_span().unwrap();
-
-            loop {
-                let msg = match recv_span.recv() {
-                    Ok(msg) => msg,
-                    Err(error) => {
-                        error!(%error, "failed to receive message");
-                        continue;
-                    }
-                };
-
-                match msg {
-                    MsgToParent::Response(res) => Response::forward(res),
-                    MsgToParent::ConsoleLog(s) => {
-                        let _ = console_log.make_writer().write_all(s.as_bytes());
-                    }
-                    MsgToParent::FileLog(s) => {
-                        let _ = file_log.make_writer().write_all(s.as_bytes());
-                    }
-                }
-            }
-        });
     }
 }
 

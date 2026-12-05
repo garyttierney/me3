@@ -1697,6 +1697,7 @@ dependencies = [
  "keyvalues-serde",
  "libc",
  "me3-env",
+ "me3-ipc",
  "me3-launcher-attach-protocol",
  "me3-mod-protocol",
  "me3_telemetry",

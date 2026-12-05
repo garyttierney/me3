@@ -170,10 +170,6 @@ impl EnvVars for FileMapping {
     const PREFIX: &'static str = "ME3_BRIDGE_FILE_";
 }
 
-impl EnvVars for &FileMapping {
-    const PREFIX: &'static str = "ME3_BRIDGE_FILE_";
-}
-
 impl Drop for FileMapping {
     fn drop(&mut self) {
         #[cfg(target_os = "linux")]
