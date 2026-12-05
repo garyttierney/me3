@@ -136,7 +136,7 @@ impl Game {
 
                 info!(pid, tid, "attaching to process");
 
-                let thread_name = format!("MAIN#{tid:08x}");
+                let thread_name = format!("MAIN#{tid}");
                 unsafe {
                     let name = thread_name.encode_utf16().chain([0]).collect::<Vec<_>>();
                     SetThreadDescription(thread_handle, PCWSTR(name.as_ptr()))?;
