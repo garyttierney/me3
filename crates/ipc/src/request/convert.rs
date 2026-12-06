@@ -52,12 +52,12 @@ impl ConvertRequest for AttachRequest {
     type Res = AttachResult;
 
     fn into_req(self) -> Request {
-        Request::Attach(self)
+        Request::Attach(Box::new(self))
     }
 
     fn try_from_req(req: Request) -> Result<Self, TryFromRequestError> {
         match req {
-            Request::Attach(req) => Ok(req),
+            Request::Attach(req) => Ok(*req),
             _ => Err(TryFromError::err::<Self, _>()),
         }
     }

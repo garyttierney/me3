@@ -1171,12 +1171,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "hermit-abi"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc0fef456e4baa96da950455cd02c081ca953b141298e41db3fc7e36b1da849c"
-
-[[package]]
 name = "hex"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1529,17 +1523,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "is-terminal"
-version = "0.4.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
-dependencies = [
- "hermit-abi",
- "libc",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "is-wsl"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1798,7 +1781,6 @@ dependencies = [
  "directories",
  "getrandom 0.4.3",
  "indexmap",
- "is-terminal",
  "keyvalues-serde",
  "libc",
  "me3-env",
@@ -1861,7 +1843,6 @@ dependencies = [
  "me3-mod-protocol",
  "me3_telemetry",
  "sentry",
- "toml 1.1.2+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "windows 0.62.2",
@@ -1936,7 +1917,6 @@ dependencies = [
  "slab",
  "smallvec",
  "thiserror 2.0.18",
- "tracing",
  "undname",
  "windows 0.62.2",
  "xxhash-rust",
@@ -4780,10 +4760,6 @@ checksum = "05f360fc0b24296329c78fda852a1e9ae82de9cf7b27dae4b7f62f118f77b9ed"
 dependencies = [
  "tap",
 ]
-
-[[package]]
-name = "xtask"
-version = "0.13.0"
 
 [[package]]
 name = "xxhash-rust"

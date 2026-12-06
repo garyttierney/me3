@@ -22,7 +22,6 @@ regex = "1"
 slab = "0.4.12"
 smallvec = { version = "1.15.1", features = ["const_generics", "const_new", "union"] }
 thiserror.workspace = true
-tracing.workspace = true
 undname = "2.1"
 xxhash-rust.workspace = true
 

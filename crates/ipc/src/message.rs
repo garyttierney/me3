@@ -27,4 +27,7 @@ pub enum MsgToChild {
     ///
     /// See [`BridgeToParent::fulfill`](crate::bridge::BridgeToParent::fulfill).
     Request((RequestId, Request)),
+
+    /// The child process must exit.
+    Exit,
 }

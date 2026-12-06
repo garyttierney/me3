@@ -297,11 +297,7 @@ impl DlDeviceManagerGuard {
 
         let mut expanded = Cow::Borrowed(path);
 
-        loop {
-            let Some(root_end) = expanded.windows(2).position(is_root_separator) else {
-                break;
-            };
-
+        while let Some(root_end) = expanded.windows(2).position(is_root_separator) {
             let root = &expanded[..root_end];
 
             let virtual_root = device_manager

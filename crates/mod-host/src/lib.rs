@@ -4,7 +4,7 @@
 
 use std::{
     ffi::c_void,
-    ptr,
+    process, ptr,
     sync::{Arc, LazyLock, Mutex, OnceLock},
 };
 
@@ -109,6 +109,7 @@ fn on_attach(request: AttachRequest) -> AttachResult {
             Err(e) => warn!("error" = %e, "could not detect game version"),
         }
 
+        info!("Getting main game thread");
         let main_thread = main_thread().ok_or_eyre("could not get main thread")?;
 
         ModHost::new(&attach_config)?.attach();
@@ -124,8 +125,6 @@ fn on_attach(request: AttachRequest) -> AttachResult {
         let override_mapping = Arc::new(override_mapping);
 
         filesystem::attach_override(override_mapping.clone())?;
-
-        info!("Host successfully attached");
 
         let before_main_result = Arc::new(Mutex::new(None));
 
@@ -329,9 +328,8 @@ fn main_thread() -> Option<HANDLE> {
     }
 }
 
-fn spawn_msg_thread() {
-    std::thread::spawn(|| {
-        let bridge = me3_ipc::bridge::to_parent().unwrap();
+fn spawn_msg_thread(bridge: BridgeToParent) {
+    std::thread::spawn(move || {
         let recv_span = bridge.enter_recv_span().unwrap();
 
         loop {
@@ -345,6 +343,7 @@ fn spawn_msg_thread() {
 
             match msg {
                 MsgToChild::Request(req) => fulfill_request(&bridge, req),
+                MsgToChild::Exit => process::exit(1),
             }
         }
     });
@@ -372,11 +371,10 @@ unsafe extern "system" fn DllMain(instance: usize, reason: u32, _: *mut usize) -
 
             let _ = INSTANCE.set(instance);
 
-            if main_thread().is_none() {
-                return 0;
+            match me3_ipc::bridge::to_parent() {
+                Ok(bridge) => spawn_msg_thread(bridge),
+                Err(_) => process::abort(),
             }
-
-            spawn_msg_thread();
         }
         DLL_PROCESS_DETACH => {
             #[cfg(coverage)]

@@ -1,3 +1,5 @@
+#![allow(unused)]
+
 use std::{fs::OpenOptions, io::stdout};
 
 use me3_env::TelemetryVars;

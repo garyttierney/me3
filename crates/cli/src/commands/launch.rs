@@ -6,7 +6,7 @@ use std::{
     fs::{File, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Child, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -19,9 +19,13 @@ use clap::{
     builder::{BoolValueParser, MapValueParser, TypedValueParser},
     ArgAction, Args,
 };
-use color_eyre::eyre::{eyre, OptionExt};
+use color_eyre::eyre::{eyre, OptionExt, Report};
 use me3_env::{CommandExt, LauncherVars, TelemetryVars};
-use me3_ipc::{bridge, message::MsgToParent, request::Response};
+use me3_ipc::{
+    bridge::{self, BridgeToChild},
+    message::{MsgToChild, MsgToParent},
+    request::Response,
+};
 use me3_launcher_attach_protocol::{AttachConfig, AttachRequest};
 use me3_mod_protocol::{native::Native, package::Package};
 use normpath::PathExt;
@@ -39,7 +43,7 @@ use crate::{
 #[allow(unused)]
 fn remap_slr_path(path: impl AsRef<Path>) -> PathBuf {
     // <https://gitlab.steamos.cloud/steamrt/steam-runtime-tools/-/blob/4d85075e6240c839a3464fd97f22aa2253a9cea1/docs/shared-paths.md#never-shared>
-    const NON_SHARED_PATHS: [&'static str; 4] = ["/usr", "/etc", "/bin", "/lib"];
+    const NON_SHARED_PATHS: [&str; 4] = ["/usr", "/etc", "/bin", "/lib"];
 
     let path = path.as_ref();
 
@@ -464,13 +468,8 @@ pub fn launch(
 
     let launch_strategy = create_launch_strategy(&config, &game, &game_executable, &attach_config)?;
 
-    let mut launcher_args = vec![];
-    if attach_config.skip_steam_init {
-        launcher_args.push("--skip-steam-init".into());
-    }
-
     let launcher_path = bins_dir.join("me3-launcher.exe");
-    let mut injector_command = launch_strategy.build_command(&launcher_path, launcher_args)?;
+    let mut injector_command = launch_strategy.build_command(&launcher_path, vec![])?;
 
     let log_file_path = db.logs.create_log_file(profile.name())?;
     let _ = std::fs::copy(tmp_log_file_path, &log_file_path);
@@ -491,6 +490,7 @@ pub fn launch(
         argv: args.game_args.clone(),
         exe: game_executable.as_ref().to_path_buf(),
         host_dll: bins_dir.join("me3_mod_host.dll"),
+        skip_steam_init: attach_config.skip_steam_init,
     };
 
     let telemetry_vars = TelemetryVars {
@@ -512,17 +512,31 @@ pub fn launch(
 
     info!(?injector_command, "running injector command");
 
-    let mut launcher_proc = injector_command.spawn()?;
+    let launcher_proc = injector_command.spawn()?;
 
-    if attach_config.suspend {
-        info!("Process will be suspended until a debugger is attached...");
+    let res = attach(
+        launcher_proc,
+        bridge,
+        AttachRequest {
+            config: attach_config,
+        },
+    );
+
+    if args.diagnostics {
+        open::that_detached(&*log_file_path)?;
     }
 
-    bridge
-        .request(AttachRequest {
-            config: attach_config,
-        })?
-        .map_err(|e| eyre!(e.0))?;
+    res
+}
+
+fn attach(
+    mut launcher_proc: Child,
+    bridge: Arc<BridgeToChild>,
+    attach_request: AttachRequest,
+) -> color_eyre::Result<()> {
+    if attach_request.config.suspend {
+        info!("Process will be suspended until a debugger is attached...");
+    }
 
     let ctrlc_break = Arc::new(AtomicBool::new(false));
     ctrlc::set_handler({
@@ -530,24 +544,38 @@ pub fn launch(
         move || ctrlc_break.store(true, Ordering::Relaxed)
     })?;
 
+    info!(?attach_request, "sending attach request to host");
+
+    let mut attach_request = Some(thread::spawn({
+        let bridge = bridge.clone();
+        move || bridge.request(attach_request)
+    }));
+
     while !ctrlc_break.load(Ordering::Relaxed) {
         if let Some(status) = launcher_proc.try_wait()? {
             debug!(code = status.code(), "launcher exited");
             break;
         }
 
+        attach_request = match attach_request {
+            Some(request) if request.is_finished() => {
+                request.join().unwrap()?.map_err(Report::msg)?;
+                info!("Host successfully attached");
+                None
+            }
+            request => request,
+        };
+
         thread::sleep(Duration::from_millis(10));
     }
 
-    if args.diagnostics {
-        open::that_detached(&*log_file_path)?;
-    }
+    let _ = bridge.send(MsgToChild::Exit);
 
     Ok(())
 }
 
-fn spawn_msg_thread(bridge: Arc<bridge::BridgeToChild>, mut log_file: File) {
-    std::thread::spawn(move || {
+fn spawn_msg_thread(bridge: Arc<BridgeToChild>, mut log_file: File) {
+    thread::spawn(move || {
         let recv_span = bridge.enter_recv_span().unwrap();
 
         loop {
