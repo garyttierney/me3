@@ -32,7 +32,7 @@ pub struct RequestId(u64);
 /// [`BridgeToParent::recv_loop`](crate::bridge::BridgeToParent::recv_loop).
 #[derive(Clone, Archive, Serialize, Deserialize)]
 pub enum Request {
-    Attach(AttachRequest),
+    Attach(Box<AttachRequest>),
 }
 
 /// Kinds of responses seen by

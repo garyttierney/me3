@@ -1,4 +1,7 @@
-use std::{fmt::Debug, path::PathBuf};
+use std::{
+    fmt::{self, Debug},
+    path::PathBuf,
+};
 
 use indexmap::IndexMap;
 use me3_mod_protocol::{
@@ -161,5 +164,11 @@ impl<E: Into<eyre::Report>> From<E> for AttachError {
     fn from(value: E) -> Self {
         let err = value.into();
         AttachError(format!("{err:#?}"))
+    }
+}
+
+impl fmt::Display for AttachError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }

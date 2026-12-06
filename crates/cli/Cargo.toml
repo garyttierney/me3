@@ -22,7 +22,6 @@ clap = { workspace = true, features = ["derive", "wrap_help"] }
 color-eyre = { workspace = true, default-features = false }
 ctrlc.workspace = true
 directories.workspace = true
-is-terminal.workspace = true
 keyvalues-serde = "0.2.2"
 me3-env.workspace = true
 me3-ipc.workspace = true

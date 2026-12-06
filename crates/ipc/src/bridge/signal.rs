@@ -1,5 +1,8 @@
 use std::{
-    hint, sync::atomic::{AtomicBool, Ordering}, thread, time::Duration,
+    hint,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::Duration,
 };
 
 use crate::bridge::PaddedAtomicU32;
@@ -29,9 +32,7 @@ impl MpscSignal {
     }
 
     pub fn notify(&self) {
-        if self.notify_count.fetch_add(1, Ordering::AcqRel) != 0 {
-            return;
-        }
+        self.notify_count.fetch_add(1, Ordering::AcqRel);
     }
 
     pub fn wait(&self) {

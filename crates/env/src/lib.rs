@@ -34,6 +34,9 @@ pub struct LauncherVars {
 
     /// Path to the me3 that should be attached to the game.
     pub host_dll: PathBuf,
+
+    /// Whether the launcher should check if Steam is running.
+    pub skip_steam_init: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

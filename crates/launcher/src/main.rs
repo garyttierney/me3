@@ -1,9 +1,8 @@
 #![windows_subsystem = "windows"]
-#![feature(windows_process_extensions_main_thread_handle)]
 
 use me3_env::{LauncherVars, TelemetryVars};
 use me3_telemetry::TelemetryConfig;
-use tracing::{info, instrument, warn};
+use tracing::{error, info, instrument, warn};
 
 use crate::{game::Game, steam::require_steam};
 
@@ -26,7 +25,7 @@ fn run() -> LauncherResult<()> {
         args.exe, args.host_dll
     );
 
-    if args.argv.iter().any(|arg| arg == "--skip-steam-init") {
+    if args.skip_steam_init {
         warn!("skipping Steam initialization, no guarantee Steam game will launch successfully");
     } else {
         require_steam(&args.exe)?;
@@ -38,11 +37,11 @@ fn run() -> LauncherResult<()> {
     let attach_handle = game.spawn_attach_thread(args.host_dll);
     game.join();
 
-    // If we haven't finished attaching yet, we don't care if it succeeded or not
     if attach_handle.is_finished() {
-        attach_handle
-            .join()
-            .map_err(|_| eyre::eyre!("attach panicked"))??;
+        attach_handle.join().unwrap()?;
+    } else {
+        // If we haven't finished attaching yet we don't care if it succeeded or not.
+        error!("Game process exited before me3 could attach!")
     }
 
     Ok(())
