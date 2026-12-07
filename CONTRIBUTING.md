@@ -17,6 +17,8 @@ Set `RUSTC_BOOTSTRAP=1` when building, testing, or when using `rust-analyzer`.
 
 The provided VS Code `.vscode/settings.json` config sets this environment variable automatically.
 
+When running a local Linux CLI build, pass `--windows-binaries-dir <path>` to `me3 launch` if the Windows launcher and mod host are not installed in one of the discovered distribution directories. The CLI does not infer a target triple or profile from `target/` under the current working directory.
+
 ## Testing
 
 Currently me3 can be tested by running its test of unit suites, or by injecting me3-mod-host into a game and performing live debugging.
