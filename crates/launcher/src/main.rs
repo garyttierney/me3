@@ -1,53 +1,46 @@
 #![windows_subsystem = "windows"]
 
-use me3_env::{LauncherVars, TelemetryVars};
-use me3_telemetry::TelemetryConfig;
-use tracing::{error, info, instrument, warn};
+use std::{panic::AssertUnwindSafe, process};
 
-use crate::{game::Game, steam::require_steam};
+use me3_env::TelemetryVars;
+use me3_ipc::{bridge::BridgeToParent, message::MsgToChild};
+use me3_launcher_attach_protocol::LaunchResult;
+use me3_telemetry::TelemetryConfig;
+use tracing::{info, instrument};
+
+use crate::game::Game;
 
 mod game;
 mod steam;
 mod wine;
 
-pub type LauncherResult<T> = eyre::Result<T>;
-
 #[instrument(skip_all)]
-fn run() -> LauncherResult<()> {
+fn run(bridge: BridgeToParent) -> eyre::Result<()> {
     info!("Launcher started");
 
-    let args: LauncherVars = me3_env::deserialize_from_env()?;
+    let launch_request = {
+        let recv_span = bridge.enter_recv_span()?;
+        let msg = recv_span.recv()?;
 
-    info!(?args, "Parsed launcher args");
+        match msg {
+            MsgToChild::Request(req) => req,
+            MsgToChild::Exit => process::exit(1),
+        }
+    };
 
-    info!(
-        "Starting game at {:?} with DLL {:?}",
-        args.exe, args.host_dll
-    );
+    let mut game = Game::new();
 
-    if args.skip_steam_init {
-        warn!("skipping Steam initialization, no guarantee Steam game will launch successfully");
-    } else {
-        require_steam(&args.exe)?;
-    }
+    bridge.fulfill(launch_request, {
+        let mut game = AssertUnwindSafe(&mut game);
+        move |request| game.launch(request)
+    })?;
 
-    let game_path = args.exe.parent();
-    let game = Game::launch(&args.exe, args.argv, game_path)?;
-
-    let attach_handle = game.spawn_attach_thread(args.host_dll);
-    game.join();
-
-    if attach_handle.is_finished() {
-        attach_handle.join().unwrap()?;
-    } else {
-        // If we haven't finished attaching yet we don't care if it succeeded or not.
-        error!("Game process exited before me3 could attach!")
-    }
+    game.join()?;
 
     Ok(())
 }
 
-fn main() -> LauncherResult<()> {
+fn main() -> eyre::Result<()> {
     me3_telemetry::install_error_handler();
 
     let telemetry_vars = me3_env::deserialize_from_env::<TelemetryVars>()?;
@@ -65,5 +58,5 @@ fn main() -> LauncherResult<()> {
 
     let _telemetry = me3_telemetry::install(telemetry_config);
 
-    me3_telemetry::with_root_span("launcher", "run", run)
+    me3_telemetry::with_root_span("launcher", "run", || run(bridge))
 }

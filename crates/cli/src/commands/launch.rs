@@ -19,14 +19,14 @@ use clap::{
     builder::{BoolValueParser, MapValueParser, TypedValueParser},
     ArgAction, Args,
 };
-use color_eyre::eyre::{eyre, OptionExt, Report};
-use me3_env::{CommandExt, LauncherVars, TelemetryVars};
+use color_eyre::eyre::{self, eyre, OptionExt, Report};
+use me3_env::{CommandExt, TelemetryVars};
 use me3_ipc::{
     bridge::{self, BridgeToChild},
     message::{MsgToChild, MsgToParent},
     request::Response,
 };
-use me3_launcher_attach_protocol::{AttachConfig, AttachRequest};
+use me3_launcher_attach_protocol::{AttachConfig, AttachRequest, LaunchRequest};
 use me3_mod_protocol::{native::Native, package::Package};
 use normpath::PathExt;
 use serde::{Deserialize, Serialize};
@@ -447,7 +447,7 @@ pub fn launch(
 
     let game_executable = game_options
         .exe
-        .map(|path| color_eyre::eyre::Ok(GameExecutable::Custom(path)))
+        .map(|path| eyre::Ok(GameExecutable::Custom(path)))
         .unwrap_or_else(|| {
             let steam_dir = config.steam_dir()?;
             let (app, library) = steam_dir.find_app(app_id)?.ok_or_eyre(
@@ -469,7 +469,7 @@ pub fn launch(
     let launch_strategy = create_launch_strategy(&config, &game, &game_executable, &attach_config)?;
 
     let launcher_path = bins_dir.join("me3-launcher.exe");
-    let mut injector_command = launch_strategy.build_command(&launcher_path, vec![])?;
+    let mut launcher_command = launch_strategy.build_command(&launcher_path, vec![])?;
 
     let log_file_path = db.logs.create_log_file(profile.name())?;
     let _ = std::fs::copy(tmp_log_file_path, &log_file_path);
@@ -483,15 +483,8 @@ pub fn launch(
 
     debug!("opened log file");
 
-    let bridge = Arc::new(bridge::to_child(32, &mut injector_command)?);
+    let bridge = Arc::new(bridge::to_child(32, &mut launcher_command)?);
     spawn_msg_thread(bridge.clone(), log_file);
-
-    let launcher_vars = LauncherVars {
-        argv: args.game_args.clone(),
-        exe: game_executable.as_ref().to_path_buf(),
-        host_dll: bins_dir.join("me3_mod_host.dll"),
-        skip_steam_init: attach_config.skip_steam_init,
-    };
 
     let telemetry_vars = TelemetryVars {
         enabled: config.options.crash_reporting.unwrap_or_default(),
@@ -499,9 +492,8 @@ pub fn launch(
         trace_id: me3_telemetry::trace_id(),
     };
 
-    injector_command
+    launcher_command
         .with_env_vars(game.into_vars())
-        .with_env_vars(launcher_vars)
         .with_env_vars(telemetry_vars)
         .env("SteamAppId", app_id.to_string())
         .env("SteamGameId", app_id.to_string())
@@ -510,20 +502,30 @@ pub fn launch(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
-    info!(?injector_command, "running injector command");
+    info!(?launcher_command, "running launcher command");
 
-    let launcher_proc = injector_command.spawn()?;
+    let launcher_proc = launcher_command.spawn()?;
+
+    let launched = bridge
+        .request(LaunchRequest {
+            argv: args.game_args.clone(),
+            exe: game_executable.as_ref().to_path_buf(),
+            host_dll: bins_dir.join("me3_mod_host.dll"),
+            skip_steam_init: attach_config.skip_steam_init,
+        })?
+        .map_err(Report::msg)?;
 
     let res = attach(
         launcher_proc,
         bridge,
         AttachRequest {
             config: attach_config,
+            main_thread_id: launched.main_thread_id,
         },
     );
 
     if args.diagnostics {
-        open::that_detached(&*log_file_path)?;
+        let _ = open::that_detached(&*log_file_path);
     }
 
     res

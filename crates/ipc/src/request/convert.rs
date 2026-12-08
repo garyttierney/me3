@@ -1,6 +1,6 @@
 use std::any::type_name;
 
-use me3_launcher_attach_protocol::{AttachRequest, AttachResult};
+use me3_launcher_attach_protocol::{AttachRequest, AttachResult, LaunchRequest, LaunchResult};
 use rkyv::{Archive, Deserialize, Serialize};
 
 use crate::request::{Request, Response};
@@ -48,6 +48,21 @@ impl TryFromError {
     }
 }
 
+impl ConvertRequest for LaunchRequest {
+    type Res = LaunchResult;
+
+    fn into_req(self) -> Request {
+        Request::Launch(Box::new(self))
+    }
+
+    fn try_from_req(req: Request) -> Result<Self, TryFromRequestError> {
+        match req {
+            Request::Launch(req) => Ok(*req),
+            _ => Err(TryFromError::err::<Self, _>()),
+        }
+    }
+}
+
 impl ConvertRequest for AttachRequest {
     type Res = AttachResult;
 
@@ -73,6 +88,21 @@ impl ConvertResponse for AttachResult {
     fn try_from_res(res: Response) -> Result<Self, TryFromResponseError> {
         match res {
             Response::Attach(res) => Ok(res),
+            _ => Err(TryFromError::err::<Self, _>()),
+        }
+    }
+}
+
+impl ConvertResponse for LaunchResult {
+    type Req = AttachRequest;
+
+    fn into_res(self) -> Response {
+        Response::Launch(self)
+    }
+
+    fn try_from_res(res: Response) -> Result<Self, TryFromResponseError> {
+        match res {
+            Response::Launch(res) => Ok(res),
             _ => Err(TryFromError::err::<Self, _>()),
         }
     }

@@ -16,8 +16,6 @@ eyre = { workspace = true, default-features = false, features = [
 ] }
 me3-mod-protocol.workspace = true
 rkyv.workspace = true
-serde.workspace = true
-serde_derive.workspace = true
 indexmap.workspace = true
 
 [lints]

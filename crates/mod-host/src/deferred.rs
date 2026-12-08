@@ -31,7 +31,7 @@ static AFTER_DBG_PROPS_INIT: Mutex<DeferredOnce> = Mutex::new(Some(Vec::new()));
 /// Defers execution of a closure.
 ///
 /// Trying to defer a closure's execution after the point of initialization returns an error.
-#[instrument(skip_all, err)]
+#[instrument(err, skip_all)]
 pub fn defer_init<F>(span: Span, until: Deferred, f: F) -> Result<(), eyre::Error>
 where
     F: FnOnce() + Send + 'static,

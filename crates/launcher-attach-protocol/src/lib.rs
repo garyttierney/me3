@@ -13,21 +13,37 @@ use rkyv::{
     option::ArchivedOption,
     rancor::{Fallible, Source},
     string::ArchivedString,
-    with::{ArchiveWith, DeserializeWith, SerializeWith},
+    with::{ArchiveWith, AsString, DeserializeWith, SerializeWith},
     Archive, SerializeUnsized,
 };
-use serde::{Deserialize, Serialize};
 
-#[derive(
-    Clone, Debug, Serialize, Deserialize, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize,
-)]
-pub struct AttachRequest {
-    pub config: AttachConfig,
+#[derive(Clone, Debug, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
+pub struct LaunchRequest {
+    /// Command line arguments to launch with.
+    pub argv: Vec<String>,
+
+    /// Path to the game EXE that should be launched.
+    #[rkyv(with = AsString)]
+    pub exe: PathBuf,
+
+    /// Path to the me3 that should be attached to the game.
+    #[rkyv(with = AsString)]
+    pub host_dll: PathBuf,
+
+    /// Whether the launcher should check if Steam is running.
+    pub skip_steam_init: bool,
 }
 
-#[derive(
-    Clone, Debug, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
-)]
+#[derive(Clone, Debug, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
+pub struct AttachRequest {
+    /// Mod host attach configuration.
+    pub config: AttachConfig,
+
+    /// Main thread ID of the attached process.
+    pub main_thread_id: u32,
+}
+
+#[derive(Clone, Debug, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct AttachConfig {
     /// The attached to game.
     pub game: Game,
@@ -44,8 +60,8 @@ pub struct AttachConfig {
     /// Name of an alternative savefile to use (in the default savefile directory).
     pub savefile: Option<String>,
 
-    #[rkyv(with = AsOptionString)]
     /// Path to the cache directory.
+    #[rkyv(with = AsOptionString)]
     pub cache_path: Option<PathBuf>,
 
     /// Suspend the game until a debugger is attached?
@@ -146,28 +162,32 @@ where
     }
 }
 
-#[derive(
-    Clone, Debug, Deserialize, Serialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
-)]
-pub struct Attachment;
+#[derive(Clone, Debug, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub struct Launched {
+    pub process_id: u32,
+    pub main_thread_id: u32,
+}
 
-pub type AttachResult = Result<Attachment, AttachError>;
+#[derive(Clone, Debug, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub struct Attached;
 
-pub type AttachFunction = fn(AttachRequest) -> AttachResult;
+pub type LaunchResult = Result<Launched, RequestError>;
 
-#[derive(
-    Clone, Debug, Deserialize, Serialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
-)]
-pub struct AttachError(pub String);
+pub type AttachResult = Result<Attached, RequestError>;
 
-impl<E: Into<eyre::Report>> From<E> for AttachError {
+pub type RequestResult<T> = Result<T, RequestError>;
+
+#[derive(Clone, Debug, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub struct RequestError(pub String);
+
+impl<E: Into<eyre::Report>> From<E> for RequestError {
     fn from(value: E) -> Self {
         let err = value.into();
-        AttachError(format!("{err:#?}"))
+        RequestError(format!("{err:#?}"))
     }
 }
 
-impl fmt::Display for AttachError {
+impl fmt::Display for RequestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
