@@ -65,7 +65,6 @@ rkyv = { version = "0.8.14", features = ["indexmap-2"] }
 schemars = "1.2"
 sentry = { version = "0.48", default-features = false }
 serde = "1"
-serde_derive = "1"
 serde_json = "1"
 steamlocate = { git = "https://github.com/WilliamVenner/steamlocate-rs", rev = "926175b1ffbe06ccdd2449fb74927bd173db25ec" }
 strum = "0.28"

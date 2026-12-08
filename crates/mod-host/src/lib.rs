@@ -3,12 +3,11 @@
 #![feature(unboxed_closures)]
 
 use std::{
-    ffi::c_void,
-    process, ptr,
-    sync::{Arc, LazyLock, Mutex, OnceLock},
+    process,
+    sync::{Arc, Mutex, OnceLock},
 };
 
-use eyre::OptionExt;
+use eyre::{Context, OptionExt};
 use me3_binary_analysis::{dlrf, fd4_step::Fd4StepTables, rtti};
 use me3_env::TelemetryVars;
 use me3_ipc::{
@@ -16,21 +15,17 @@ use me3_ipc::{
     message::MsgToChild,
     request::{Request, RequestId},
 };
-use me3_launcher_attach_protocol::{AttachConfig, AttachRequest, AttachResult, Attachment};
+use me3_launcher_attach_protocol::{AttachConfig, AttachRequest, AttachResult, Attached};
 use me3_mod_host_assets::mapping::VfsOverrideMapping;
 use me3_mod_host_types::dlrf::RuntimeClassEntry;
 use me3_telemetry::TelemetryConfig;
 use tracing::{error, info, instrument, warn, Span};
 use windows::Win32::{
-    Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL, NTSTATUS},
     Globalization::CP_UTF8,
     System::{
         Console::SetConsoleOutputCP,
         SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH},
-        Threading::{
-            GetCurrentProcess, GetThreadDescription, GetThreadId, ResumeThread,
-            THREAD_ACCESS_RIGHTS, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
-        },
+        Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME},
     },
 };
 
@@ -109,8 +104,12 @@ fn on_attach(request: AttachRequest) -> AttachResult {
             Err(e) => warn!("error" = %e, "could not detect game version"),
         }
 
-        info!("Getting main game thread");
-        let main_thread = main_thread().ok_or_eyre("could not get main thread")?;
+        let main_thread = unsafe {
+            info!("Opening main game thread handle");
+
+            OpenThread(THREAD_SUSPEND_RESUME, false, request.main_thread_id)
+                .wrap_err("could not get main thread")?
+        };
 
         ModHost::new(&attach_config)?.attach();
 
@@ -155,7 +154,7 @@ fn on_attach(request: AttachRequest) -> AttachResult {
             ResumeThread(main_thread);
         }
 
-        Ok(Attachment)
+        Ok(Attached)
     })?;
 
     Ok(result)
@@ -272,62 +271,6 @@ fn dearxan(attach_config: &AttachConfig) -> Result<(), eyre::Error> {
     })
 }
 
-fn main_thread() -> Option<HANDLE> {
-    #[link(name = "ntdll", kind = "raw-dylib")]
-    unsafe extern "system" {
-        unsafe fn NtGetNextThread(
-            ProcessHandle: HANDLE,
-            ThreadHandle: HANDLE,
-            DesiredAccess: THREAD_ACCESS_RIGHTS,
-            HandleAttributes: u32,
-            Flags: u32,
-            NewThreadHandle: *mut HANDLE,
-        ) -> NTSTATUS;
-    }
-
-    static MAIN_THREAD: LazyLock<usize> = LazyLock::new(|| unsafe {
-        let process_handle = GetCurrentProcess();
-
-        let mut prev_thread = HANDLE::default();
-        let mut next_thread = HANDLE::default();
-
-        while NtGetNextThread(
-            process_handle,
-            prev_thread,
-            THREAD_QUERY_LIMITED_INFORMATION | THREAD_SUSPEND_RESUME,
-            0,
-            0,
-            &mut next_thread,
-        )
-        .is_ok()
-        {
-            let thread_id = GetThreadId(next_thread);
-
-            if let Ok(thread_name_ptr) = GetThreadDescription(next_thread)
-                && let Ok(thread_name) = {
-                    let name = thread_name_ptr.to_string();
-                    LocalFree(Some(HLOCAL(thread_name_ptr.as_ptr() as *mut c_void)));
-                    name
-                }
-                && thread_name.starts_with("MAIN#")
-                && thread_name[5..].parse() == Ok(thread_id)
-            {
-                break;
-            }
-
-            let _ = CloseHandle(prev_thread);
-            prev_thread = next_thread;
-        }
-
-        next_thread.0 as usize
-    });
-
-    match *MAIN_THREAD {
-        0 => None,
-        raw => Some(HANDLE(ptr::without_provenance_mut(raw))),
-    }
-}
-
 fn spawn_msg_thread(bridge: BridgeToParent) {
     std::thread::spawn(move || {
         let recv_span = bridge.enter_recv_span().unwrap();
@@ -350,12 +293,8 @@ fn spawn_msg_thread(bridge: BridgeToParent) {
 }
 
 #[instrument(skip_all)]
-fn fulfill_request(bridge: &BridgeToParent, (id, req): (RequestId, Request)) {
-    let result = match req {
-        Request::Attach(_) => bridge.fulfill((id, req), me_attach),
-    };
-
-    if let Err(error) = result {
+fn fulfill_request(bridge: &BridgeToParent, req: (RequestId, Request)) {
+    if let Err(error) = bridge.fulfill(req, me_attach) {
         error!(%error, "failed to fulfill request");
     }
 }

@@ -1857,8 +1857,6 @@ dependencies = [
  "indexmap",
  "me3-mod-protocol",
  "rkyv",
- "serde",
- "serde_derive",
 ]
 
 [[package]]

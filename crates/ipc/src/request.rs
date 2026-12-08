@@ -11,7 +11,7 @@ use std::{
     },
 };
 
-use me3_launcher_attach_protocol::{AttachRequest, AttachResult};
+use me3_launcher_attach_protocol::{AttachRequest, AttachResult, LaunchRequest, LaunchResult};
 use rkyv::{Archive, Deserialize, Serialize};
 
 use crate::{
@@ -32,6 +32,7 @@ pub struct RequestId(u64);
 /// [`BridgeToParent::recv_loop`](crate::bridge::BridgeToParent::recv_loop).
 #[derive(Clone, Archive, Serialize, Deserialize)]
 pub enum Request {
+    Launch(Box<LaunchRequest>),
     Attach(Box<AttachRequest>),
 }
 
@@ -39,6 +40,7 @@ pub enum Request {
 /// [`BridgeToChild::recv_loop`](crate::bridge::BridgeToChild::recv_loop).
 #[derive(Clone, Archive, Serialize, Deserialize)]
 pub enum Response {
+    Launch(LaunchResult),
     Attach(AttachResult),
 }
 

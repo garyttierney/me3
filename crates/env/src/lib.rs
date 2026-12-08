@@ -26,20 +26,6 @@ impl EnvVars for TelemetryVars {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct LauncherVars {
-    pub argv: Vec<String>,
-
-    /// Path to the game EXE that should be launched.
-    pub exe: PathBuf,
-
-    /// Path to the me3 that should be attached to the game.
-    pub host_dll: PathBuf,
-
-    /// Whether the launcher should check if Steam is running.
-    pub skip_steam_init: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
 pub struct GameVars {
     /// The game launched via `me3 launch`.
     pub launched: Game,
@@ -47,10 +33,6 @@ pub struct GameVars {
 
 impl EnvVars for GameVars {
     const PREFIX: &'static str = "ME3_GAME_";
-}
-
-impl EnvVars for LauncherVars {
-    const PREFIX: &'static str = "ME3_LAUNCHER_";
 }
 
 pub trait CommandExt {

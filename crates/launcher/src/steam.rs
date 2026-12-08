@@ -10,10 +10,8 @@ use windows::{
     },
 };
 
-use crate::LauncherResult;
-
-#[instrument(skip_all, err)]
-pub fn require_steam<P: AsRef<Path>>(game_binary: P) -> LauncherResult<()> {
+#[instrument(skip_all)]
+pub fn require_steam<P: AsRef<Path>>(game_binary: P) -> eyre::Result<()> {
     let steam_dll = game_binary.as_ref().with_file_name("steam_api64.dll");
 
     let handle = unsafe { LoadLibraryW(&HSTRING::from(&*steam_dll))? };

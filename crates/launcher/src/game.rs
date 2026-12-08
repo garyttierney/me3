@@ -1,21 +1,21 @@
 use std::{
     ffi::c_void,
-    mem,
+    io, mem,
     os::windows::{
         ffi::OsStrExt,
-        io::{AsHandle, AsRawHandle, OwnedHandle},
+        io::{AsHandle, AsRawHandle},
         process::{ChildExt, CommandExt},
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    thread::JoinHandle,
+    process::{Child, Command, Stdio},
 };
 
 use eyre::{eyre, Context};
 use me3_env::{deserialize_from_env, serialize_into_command, TelemetryVars};
-use tracing::{debug, info, instrument};
+use me3_launcher_attach_protocol::{LaunchRequest, Launched};
+use tracing::{info, instrument, warn};
 use windows::{
-    core::{s, w, Error as WinError, PCWSTR},
+    core::{s, w, Error as WinError},
     Win32::{
         Foundation::{CloseHandle, ERROR_ELEVATION_REQUIRED, HANDLE, WAIT_OBJECT_0, WIN32_ERROR},
         System::{
@@ -23,36 +23,60 @@ use windows::{
             LibraryLoader::{GetModuleHandleW, GetProcAddress},
             Memory::{VirtualAllocEx, MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE},
             Threading::{
-                CreateRemoteThread, GetThreadId, SetThreadDescription, TerminateProcess,
-                WaitForSingleObject, CREATE_SUSPENDED, INFINITE,
+                CreateRemoteThread, GetThreadId, TerminateProcess, WaitForSingleObject,
+                CREATE_SUSPENDED, INFINITE,
             },
         },
     },
 };
 
 use crate::{
+    steam::require_steam,
     wine::{is_running_wine, UnixEnvGuard},
-    LauncherResult,
+    LaunchResult,
 };
 
 pub struct Game {
-    pub(crate) child: std::process::Child,
+    child: Option<Child>,
 }
 
 impl Game {
-    #[instrument(skip_all, err)]
-    pub fn launch(
-        game_binary: &Path,
-        args: Vec<String>,
-        game_directory: Option<&Path>,
-    ) -> LauncherResult<Self> {
-        let mut command = Command::new(game_binary);
-        command.current_dir(
-            game_directory
-                .map(Path::to_path_buf)
-                .or_else(|| std::env::current_dir().ok())
-                .unwrap_or(PathBuf::from(".")),
+    pub fn new() -> Self {
+        Self { child: None }
+    }
+
+    #[instrument(skip_all)]
+    pub fn launch(&mut self, launch_request: LaunchRequest) -> LaunchResult {
+        info!(?launch_request, "Received launch request");
+
+        info!(
+            "Starting game at {:?} with DLL {:?}",
+            launch_request.exe, launch_request.host_dll
         );
+
+        if launch_request.skip_steam_init {
+            warn!(
+                "Skipping Steam initialization, no guarantee Steam game will launch successfully"
+            );
+        } else {
+            require_steam(&launch_request.exe)?;
+        }
+
+        let game = Game::spawn(&launch_request.exe, launch_request.argv)?;
+        let injected = Game::attach(&game, launch_request.host_dll)?;
+
+        self.child = Some(game);
+
+        Ok(injected)
+    }
+
+    #[instrument(err, skip_all)]
+    fn spawn(game_exe: &Path, args: Vec<String>) -> eyre::Result<Child> {
+        let mut command = Command::new(game_exe);
+
+        if let Some(game_dir) = game_exe.parent() {
+            command.current_dir(game_dir);
+        }
 
         let mut telemetry_vars: TelemetryVars = deserialize_from_env()?;
         telemetry_vars.trace_id = me3_telemetry::trace_id();
@@ -94,57 +118,46 @@ impl Game {
             _ => e.into()
         })?;
 
-        Ok(Self { child })
+        Ok(child)
     }
 
-    /// Spawns a thread responsible for performing the attach request and resuming the game
-    /// process.
-    ///
-    /// The thread kills the game process if attaching fails.
-    pub fn spawn_attach_thread(&self, dll_path: PathBuf) -> JoinHandle<LauncherResult<()>> {
-        let pid = self.child.id();
-        let thread_handle = self.child.main_thread_handle().try_clone_to_owned();
-        let process_handle = self.child.as_handle().try_clone_to_owned();
+    #[instrument(err, skip_all)]
+    fn attach(game: &Child, dll_path: PathBuf) -> eyre::Result<Launched> {
+        let process_id = game.id();
 
-        let span = tracing::info_span!("attach");
-        std::thread::spawn(move || {
-            let _entered = span.enter();
+        let process_handle = game.as_handle();
+        let process_handle = HANDLE(process_handle.as_raw_handle());
 
-            let process_handle = process_handle?;
-            let attach_inner = || {
-                let thread_handle = thread_handle?;
-                let thread_handle = HANDLE(thread_handle.as_raw_handle());
-                let tid = unsafe { GetThreadId(thread_handle) };
+        let thread_handle = game.main_thread_handle();
+        let thread_handle = HANDLE(thread_handle.as_raw_handle());
 
-                info!(pid, tid, "attaching to process");
+        let main_thread_id = unsafe { GetThreadId(thread_handle) };
 
-                let thread_name = format!("MAIN#{tid}");
-                unsafe {
-                    let name = thread_name.encode_utf16().chain([0]).collect::<Vec<_>>();
-                    SetThreadDescription(thread_handle, PCWSTR(name.as_ptr()))?;
-                }
-                debug!(thread_name, "renamed main thread");
+        info!(process_id, main_thread_id, "attaching to process");
 
-                inject_dll(&process_handle, &dll_path).wrap_err("failed to inject mod host DLL")?;
-
-                info!("Successfully injected mod host DLL");
-
-                Ok(())
-            };
-
-            attach_inner().inspect_err(move |e| unsafe {
-                tracing::error!(?e, "attach failed");
-                let _ = TerminateProcess(HANDLE(process_handle.as_raw_handle()), 1);
+        inject_dll(process_handle, &dll_path)
+            .inspect_err(move |_| unsafe {
+                let _ = TerminateProcess(process_handle, 1);
             })
+            .wrap_err("failed to inject mod host DLL")?;
+
+        info!("Successfully injected mod host DLL");
+
+        Ok(Launched {
+            process_id,
+            main_thread_id,
         })
     }
 
-    pub fn join(mut self) {
-        let _ = self.child.wait();
+    pub fn join(self) -> io::Result<()> {
+        if let Some(mut child) = self.child {
+            child.wait()?;
+        }
+        Ok(())
     }
 }
 
-fn inject_dll(process: &OwnedHandle, path: &Path) -> LauncherResult<()> {
+fn inject_dll(process_handle: HANDLE, path: &Path) -> eyre::Result<()> {
     let path = path
         .as_os_str()
         .encode_wide()
@@ -152,8 +165,6 @@ fn inject_dll(process: &OwnedHandle, path: &Path) -> LauncherResult<()> {
         .collect::<Vec<_>>();
 
     unsafe {
-        let process_handle = HANDLE(process.as_raw_handle());
-
         let kernel32 = GetModuleHandleW(w!("kernel32.dll"))?;
         let load_library = GetProcAddress(kernel32, s!("LoadLibraryW"));
 
