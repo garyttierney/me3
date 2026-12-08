@@ -25,7 +25,7 @@
         "rust: cargo build all (windows)",
         "rust: cargo build cli (linux)"
       ],
-      "command": "${workspaceFolder}/target/x86_64-unknown-linux-gnu/debug/me3 --windows-binaries-dir ${workspaceFolder}/target/x86_64-pc-windows-msvc/debug ${input:command}",
+      "command": "cargo run --target x86_64-unknown-linux-gnu -- ${input:command}",
       "problemMatcher": []
     },
     {
@@ -42,7 +42,7 @@
       "dependsOn": [
         "rust: cargo build all (windows)",
       ],
-      "command": "${workspaceFolder}/target/x86_64-pc-windows-msvc/debug/me3 ${input:command}",
+      "command": "cargo run --target x86_64-pc-windows-msvc -- ${input:command}",
       "problemMatcher": []
     },
     {

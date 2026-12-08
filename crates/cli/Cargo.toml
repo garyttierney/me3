@@ -1,6 +1,7 @@
 [package]
 name = "me3-cli"
 version = "0.13.0"
+default-run = "me3"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

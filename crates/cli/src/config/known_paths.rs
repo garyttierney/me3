@@ -106,7 +106,7 @@ impl KnownDirs {
     /// Under Windows this is the directory containing the current executable.
     #[cfg(target_os = "windows")]
     pub fn windows_bin_dirs(&self) -> impl Iterator<Item = Box<Path>> {
-        std::iter::once(self.exe_dir.clone()).flatten()
+        self.exe_dir.clone().into_iter()
     }
 
     /// Discover candidate paths to me3 Windows binary directories, ordered from least priority to
@@ -114,30 +114,71 @@ impl KnownDirs {
     ///
     /// Under Linux these can be one of the following:
     /// - $PREFIX/usr/lib64/me3/x86_64-windows
-    /// - $EXE_DIR/win64
     /// - {$XDG_DATA_DIR:=$HOME/.local/share}/me3/windows-bin
-    /// - $EXE_DIR/../../x86_64-pc-windows-msvc/debug/ (Debug binaries only)
-    /// - $EXE_DIR/../../x86_64-pc-windows-msvc/release/
+    /// - $EXE_DIR/win64
+    /// - $EXE_DIR/../../x86_64-pc-windows-* (by newest modified me3_mod_host.dll)
     #[cfg(target_os = "linux")]
     pub fn windows_bin_dirs(&self) -> impl Iterator<Item = Box<Path>> {
-        // $GIT_ROOT/target
-        let potential_target_dir = self.cwd.join("target");
-
         let windows_bin_dirs = [
             self.prefix.join("usr/lib64/me3/x86_64-windows"),
-            self.project_dirs
-                .as_ref()
-                .map(|dirs| dirs.data_local_dir().join("windows-bin").into_boxed_path()),
-            self.exe_dir.join("win64"), // Portable distribution
-            #[cfg(debug_assertions)]
-            potential_target_dir.join("x86_64-pc-windows-msvc/debug"),
-            #[cfg(debug_assertions)]
-            potential_target_dir.join("x86_64-pc-windows-gnu/debug"),
-            potential_target_dir.join("x86_64-pc-windows-msvc/release"),
-            potential_target_dir.join("x86_64-pc-windows-gnu/release"),
+            self.local_windows_bin_dir(),
+            self.exe_dir.join("win64"),
+            self.build_windows_bin_dir(),
         ];
 
         windows_bin_dirs.into_iter().flatten()
+    }
+
+    /// Appends "/me3/windows-bin" to {$XDG_DATA_DIR:=$HOME/.local/share}.
+    #[cfg(target_os = "linux")]
+    fn local_windows_bin_dir(&self) -> Option<Box<Path>> {
+        let project_dirs = self.project_dirs.as_ref()?;
+        let local_dir = project_dirs.data_local_dir().join("windows-bin");
+        Some(local_dir.into_boxed_path())
+    }
+
+    /// Checks if `cargo run` was executed on the me3 CLI package.
+    ///
+    /// These environment variables are set by Cargo for `cargo run`:
+    /// https://doc.rust-lang.org/cargo/reference/environment-variables.html#environment-variables-cargo-sets-for-crates
+    #[cfg(target_os = "linux")]
+    fn build_windows_bin_dir(&self) -> Option<Box<Path>> {
+        // Produces a list of me3_mod_host.dll paths for different Windows ABI targets.
+        macro_rules! mod_host_targets {
+            ($profile:literal: $($abi:literal),* $(,)?) => {
+                [$(concat!("x86_64-pc-windows-", $abi, "/", $profile, "/me3_mod_host.dll")),*]
+            };
+            ($($abi:literal),* $(,)?) => {
+                cfg_select! {
+                    debug_assertions => mod_host_targets!("debug": $($abi),*),
+                    _ => mod_host_targets!("release": $($abi),*),
+                }
+            };
+        }
+
+        if std::env::var_os("CARGO_PKG_NAME")? != env!("CARGO_PKG_NAME") {
+            return None;
+        }
+
+        let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from)?;
+
+        if !manifest_dir.ends_with("me3/crates/cli") {
+            return None;
+        }
+
+        let target_dir = manifest_dir.join("../../target");
+
+        // Select the target with the most recent modified timestamp.
+        let (newest_target_dir, _) = mod_host_targets!("msvc", "gnu", "gnullvm")
+            .into_iter()
+            .map(|target| {
+                let path = target_dir.join(target);
+                let modified = std::fs::metadata(path).and_then(|stat| stat.modified());
+                (target, modified.ok())
+            })
+            .max_by_key(|(_, modified)| *modified)?;
+
+        Some(Path::new(newest_target_dir).into())
     }
 
     /// Discover the candidate paths to me3 configuration directories, ordered from least priority
