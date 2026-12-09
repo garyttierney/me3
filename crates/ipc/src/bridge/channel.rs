@@ -1,26 +1,23 @@
 use std::{
-    hash::BuildHasher,
     marker::PhantomData,
+    ops::Deref,
     ptr::NonNull,
     sync::atomic::{AtomicU64, Ordering},
 };
 
 use rkyv::{
-    api::high::{access, deserialize, HighDeserializer, HighSerializer, HighValidator},
+    api::high::{access, HighSerializer, HighValidator},
     bytecheck::CheckBytes,
     rancor::{self, Source},
     ser::allocator::ArenaHandle,
     to_bytes,
     util::AlignedVec,
-    Archive, Deserialize, Serialize,
+    Archive, Serialize,
 };
 
-use crate::{
-    bridge::{
-        buffer::{BipBuffer, WriteError},
-        signal::{MpscSignal, SpmcSignal},
-    },
-    identity_hasher::IdentityBuildHasher,
+use crate::bridge::{
+    buffer::{BipBuffer, WriteError},
+    signal::{MpscSignal, SpmcSignal},
 };
 
 #[repr(C)]
@@ -36,6 +33,12 @@ pub struct RecvSpanGuard<'a, T, E> {
     _marker: PhantomData<Result<T, E>>,
 }
 
+pub struct SerializedMsg<'a, T: Archive> {
+    archived: &'a T::Archived,
+    bytes: &'a [u8],
+    channel: &'a Channel,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SendError<E = rancor::Error> {
     #[error("failed to send message: {0}")]
@@ -49,6 +52,15 @@ pub enum SendError<E = rancor::Error> {
 pub enum RecvError<E = rancor::Error> {
     #[error("failed to deserialize message: {0}")]
     Deserialize(E),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SendRecvError<E = rancor::Error> {
+    #[error(transparent)]
+    Send(#[from] SendError<E>),
+
+    #[error(transparent)]
+    Recv(#[from] RecvError<E>),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -94,7 +106,6 @@ impl Channel {
     pub fn enter_recv_span<T, E>(&self) -> Result<RecvSpanGuard<'_, T, E>, SpanError>
     where
         T: Archive,
-        T::Archived: Deserialize<T, HighDeserializer<E>> + for<'a> CheckBytes<HighValidator<'a, E>>,
         E: Source,
     {
         // `current_thread_id` returns a nonzero value, so 0 can be the sentinel.
@@ -119,31 +130,28 @@ impl Channel {
     /// # Safety
     ///
     /// This function can only be called by one thread at a time. See [`RecvSpanGuard::recv`].
-    unsafe fn recv<T, E>(&self) -> Result<T, RecvError<E>>
+    unsafe fn recv<T, E>(&self) -> Result<SerializedMsg<'_, T>, RecvError<E>>
     where
         T: Archive,
-        T::Archived: Deserialize<T, HighDeserializer<E>> + for<'a> CheckBytes<HighValidator<'a, E>>,
+        T::Archived: for<'a> CheckBytes<HighValidator<'a, E>>,
         E: Source,
     {
-        let message = loop {
+        let bytes = loop {
             self.has_messages.wait();
-
-            // SAFETY: upheld by caller.
-            let result = unsafe {
-                self.queue.read(|bytes| {
-                    let archived = access::<T::Archived, E>(bytes)?;
-                    deserialize::<T, E>(archived)
-                })
-            };
-
-            if let Some(result) = result {
-                break result.map_err(RecvError::Deserialize);
+            if let Some(bytes) = self.queue.read() {
+                break bytes;
             }
         };
 
-        self.has_capacity.notify();
+        let archived = access::<T::Archived, E>(bytes).map_err(RecvError::Deserialize)?;
 
-        message
+        // self.has_capacity.notify();
+
+        Ok(SerializedMsg {
+            archived,
+            bytes,
+            channel: self,
+        })
     }
 
     fn push_msg<M, E>(&self, msg: M) -> Result<(), SendError<E>>
@@ -167,17 +175,21 @@ impl Channel {
 impl<T, E> RecvSpanGuard<'_, T, E>
 where
     T: Archive,
-    T::Archived: Deserialize<T, HighDeserializer<E>> + for<'a> CheckBytes<HighValidator<'a, E>>,
+    T::Archived: for<'a> CheckBytes<HighValidator<'a, E>>,
     E: Source,
 {
-    pub fn recv(&self) -> Result<T, RecvError<E>> {
-        // SAFETY: this guard ensures singlethreaded access to the channel.
+    pub fn recv(&mut self) -> Result<SerializedMsg<'_, T>, RecvError<E>> {
+        // SAFETY: this guard ensures exclusive access to the channel.
         unsafe { self.channel.recv() }
     }
 }
 
-fn current_thread_id() -> u64 {
-    IdentityBuildHasher.hash_one(std::thread::current().id())
+impl<T: Archive> Deref for SerializedMsg<'_, T> {
+    type Target = T::Archived;
+
+    fn deref(&self) -> &Self::Target {
+        self.archived
+    }
 }
 
 impl<T, E> Drop for RecvSpanGuard<'_, T, E> {
@@ -185,4 +197,30 @@ impl<T, E> Drop for RecvSpanGuard<'_, T, E> {
         // Another thread can enter the span.
         self.channel.recv_thread_id.store(0, Ordering::Release);
     }
+}
+
+impl<T: Archive> Drop for SerializedMsg<'_, T> {
+    fn drop(&mut self) {
+        unsafe {
+            self.channel.queue.release(self.bytes);
+        }
+        self.channel.has_capacity.notify();
+    }
+}
+
+fn current_thread_id() -> u64 {
+    let tid: u32;
+    let pid: u32;
+    #[cfg(windows)]
+    unsafe {
+        pid = windows_sys::Win32::System::Threading::GetCurrentProcessId();
+        tid = windows_sys::Win32::System::Threading::GetCurrentThreadId()
+    };
+    #[cfg(unix)]
+    #[allow(clippy::useless_conversion)]
+    unsafe {
+        pid = libc::getpid() as u32;
+        tid = libc::gettid() as u32;
+    };
+    ((pid as u64) << 32) | tid as u64
 }

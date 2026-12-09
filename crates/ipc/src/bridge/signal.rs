@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use crate::bridge::PaddedAtomicU32;
+use crate::bridge::atomic::PaddedAtomicU32;
 
 /// Multiple producers, single consumer signal.
 ///

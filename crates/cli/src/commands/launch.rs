@@ -4,7 +4,7 @@ pub mod strategy;
 use std::{
     fmt::Debug,
     fs::{File, OpenOptions},
-    io::Write,
+    io::{stderr, Write},
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{
@@ -23,7 +23,7 @@ use color_eyre::eyre::{self, eyre, OptionExt, Report};
 use me3_env::{CommandExt, TelemetryVars};
 use me3_ipc::{
     bridge::{self, BridgeToChild},
-    message::{MsgToChild, MsgToParent},
+    message::{ArchivedMsgToParent, MsgToChild},
     request::Response,
 };
 use me3_launcher_attach_protocol::{AttachConfig, AttachRequest, LaunchRequest};
@@ -578,7 +578,8 @@ fn attach(
 
 fn spawn_msg_thread(bridge: Arc<BridgeToChild>, mut log_file: File) {
     thread::spawn(move || {
-        let recv_span = bridge.enter_recv_span().unwrap();
+        let mut recv_span = bridge.enter_recv_span().unwrap();
+        let mut stderr = stderr();
 
         loop {
             let msg = match recv_span.recv() {
@@ -589,10 +590,15 @@ fn spawn_msg_thread(bridge: Arc<BridgeToChild>, mut log_file: File) {
                 }
             };
 
-            match msg {
-                MsgToParent::Response(res) => Response::forward(res),
-                MsgToParent::ConsoleLog(s) => eprint!("{s}"),
-                MsgToParent::FileLog(s) => _ = log_file.write_all(s.as_bytes()),
+            match &*msg {
+                ArchivedMsgToParent::Response(res) => {
+                    if let Err(error) = Response::forward(res) {
+                        error!(%error, "failed to deserialize response");
+                    }
+                }
+
+                ArchivedMsgToParent::ConsoleLog(s) => _ = stderr.write_all(s),
+                ArchivedMsgToParent::FileLog(s) => _ = log_file.write_all(s),
             }
         }
     });

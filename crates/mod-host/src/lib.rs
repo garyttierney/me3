@@ -10,16 +10,12 @@ use std::{
 use eyre::{Context, OptionExt};
 use me3_binary_analysis::{dlrf, fd4_step::Fd4StepTables, rtti};
 use me3_env::TelemetryVars;
-use me3_ipc::{
-    bridge::BridgeToParent,
-    message::MsgToChild,
-    request::{Request, RequestId},
-};
+use me3_ipc::{bridge::BridgeToParent, message::ArchivedMsgToChild};
 use me3_launcher_attach_protocol::{AttachConfig, AttachRequest, AttachResult, Attached};
 use me3_mod_host_assets::mapping::VfsOverrideMapping;
 use me3_mod_host_types::dlrf::RuntimeClassEntry;
 use me3_telemetry::TelemetryConfig;
-use tracing::{error, info, instrument, warn, Span};
+use tracing::{error, info, warn, Span};
 use windows::Win32::{
     Globalization::CP_UTF8,
     System::{
@@ -273,7 +269,7 @@ fn dearxan(attach_config: &AttachConfig) -> Result<(), eyre::Error> {
 
 fn spawn_msg_thread(bridge: BridgeToParent) {
     std::thread::spawn(move || {
-        let recv_span = bridge.enter_recv_span().unwrap();
+        let mut recv_span = bridge.enter_recv_span().unwrap();
 
         loop {
             let msg = match recv_span.recv() {
@@ -284,19 +280,16 @@ fn spawn_msg_thread(bridge: BridgeToParent) {
                 }
             };
 
-            match msg {
-                MsgToChild::Request(req) => fulfill_request(&bridge, req),
-                MsgToChild::Exit => process::exit(1),
-            }
+            match &*msg {
+                ArchivedMsgToChild::Request(req) => {
+                    if let Err(error) = bridge.fulfill(req, me_attach) {
+                        error!(%error, "failed to fulfill request");
+                    }
+                }
+                ArchivedMsgToChild::Exit => process::exit(1),
+            };
         }
     });
-}
-
-#[instrument(skip_all)]
-fn fulfill_request(bridge: &BridgeToParent, req: (RequestId, Request)) {
-    if let Err(error) = bridge.fulfill(req, me_attach) {
-        error!(%error, "failed to fulfill request");
-    }
 }
 
 #[unsafe(no_mangle)]

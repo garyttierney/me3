@@ -1,18 +1,13 @@
-use std::{
-    hint,
-    ptr::NonNull,
-    sync::atomic::{AtomicU32, Ordering},
-};
+use std::{cmp, hint, ops, ptr::NonNull, sync::atomic::Ordering};
 
-use crate::bridge::{rel::RelPtr, PaddedAtomicU32};
+use crate::bridge::{atomic::PaddedAtomicU64, rel::RelPtr};
 
 /// Bipartite buffer implementation.
 ///
 /// Strict MPSC (multiple producers, single consumer), `read` is an unsafe fn.
 ///
-/// Wrapping is achieved by the fact every message is prefixed with its size
-/// in a custom LEB128 format. Only the write pointer `w` can catch up to the read pointer.
-/// The read pointer `r` must trail behind `w`.
+/// Writes are reserved (`w` position) and then committed (`c` position).
+/// Reads use the last committed position.
 ///
 /// All messages are aligned to 16 bytes. For messages too long to fit at the end, their size is
 /// written as normal and the contents are written at position 0.
@@ -20,9 +15,16 @@ use crate::bridge::{rel::RelPtr, PaddedAtomicU32};
 pub struct BipBuffer {
     buf: RelPtr<u8>,
     len: u32,
-    lock: PaddedAtomicU32,
-    w: PaddedAtomicU32,
-    r: PaddedAtomicU32,
+    r: PaddedAtomicU64,
+    w: PaddedAtomicU64,
+    c: PaddedAtomicU64,
+}
+
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+struct BufferPos {
+    value: u64,
+    len: u32,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -36,15 +38,17 @@ pub enum WriteError {
 
 impl BipBuffer {
     const ALIGN: u32 = 16;
+    const MIN_LEN: u32 = Self::MAX_OVERHEAD * 2;
+    const MAX_OVERHEAD: u32 = size_of_leb128(u32::MAX) + Self::ALIGN - 1;
 
     pub const fn new() -> Self {
         let dangling = NonNull::dangling();
         Self {
             buf: unsafe { RelPtr::new(dangling, dangling.cast()) },
             len: 0,
-            lock: PaddedAtomicU32::new(0),
-            w: PaddedAtomicU32::new(0),
-            r: PaddedAtomicU32::new(0),
+            r: PaddedAtomicU64::new(0),
+            w: PaddedAtomicU64::new(0),
+            c: PaddedAtomicU64::new(0),
         }
     }
 
@@ -55,121 +59,116 @@ impl BipBuffer {
     /// # Panics
     ///
     /// If `buf` is more than 4 gigabytes away from `self`.
+    /// If `len` is not a power of two or is smaller than [`Self::MIN_LEN`].
     pub unsafe fn init(&mut self, buf: NonNull<u8>, len: u32) {
+        assert!(len >= Self::MIN_LEN);
+        assert!(len.is_power_of_two());
+
         // SAFETY: up to caller.
         self.buf = unsafe { RelPtr::new(buf, NonNull::from_ref(self).cast()) };
-
-        // The end is not aligned to 16 bytes, so it can always fit a LEB but not a message.
-        self.len = u32::saturating_sub(len & Self::ALIGN.wrapping_neg(), 1);
+        self.len = len;
     }
 
-    /// # Safety
-    ///
-    /// - [`Self::init`] has been called prior.
-    /// - Only one thread is permitted to read from the buffer at a time.
-    pub unsafe fn read<T, F: FnOnce(&mut [u8]) -> T>(&self, f: F) -> Option<T> {
-        let r = self.r.load(Ordering::Relaxed);
-        let w = self.w.load(Ordering::Acquire);
+    pub fn read(&self) -> Option<&[u8]> {
+        let mut r = self.load_r_pos(Ordering::Relaxed);
+        let c = self.load_c_pos(Ordering::Acquire);
 
-        if r == w {
+        if r == c {
+            // Buffer is empty.
             return None;
         }
 
         let buf = self.buf();
-        let read_start = unsafe { buf.add(r as usize) };
-
-        let mut cursor = read_start;
+        let read_start = unsafe { buf.add(r.get()) };
 
         // Read the next message length.
         // Note how it's unconditionally at the read position if the buffer is non-empty.
-        let len = unsafe { read_leb128(&mut cursor) };
+        let (len, leb_len) = unsafe { read_leb128(read_start) };
 
-        let mut new_pos =
-            unsafe { u32::next_multiple_of(cursor.offset_from_unsigned(buf) as u32, Self::ALIGN) };
+        r = (r + leb_len).next_multiple_of(Self::ALIGN);
 
-        if new_pos + len + LEB128_CAP >= self.len {
+        if let (overflowed, true) = r.overflowing_add(len + Self::MAX_OVERHEAD) {
             // The message is at the start of the buffer.
-            new_pos = 0;
+            r = overflowed;
         }
 
-        cursor = unsafe { buf.add(new_pos as usize) };
-        let bytes = unsafe { NonNull::slice_from_raw_parts(cursor, len as usize).as_mut() };
+        let bytes =
+            unsafe { NonNull::slice_from_raw_parts(buf.add(r.get()), len as usize).as_ref() };
 
-        let value = f(bytes);
+        // self.store_r_pos(r + len, Ordering::Release);
 
-        let new_r = new_pos + len;
-        self.r.store(new_r, Ordering::Release);
+        Some(bytes)
+    }
 
-        Some(value)
+    pub unsafe fn release(&self, bytes: &[u8]) {
+        let r = self.load_r_pos(Ordering::Relaxed);
+
+        let buf = self.buf().as_ptr();
+        let offset = unsafe { bytes.as_ptr_range().end.offset_from_unsigned(buf) };
+
+        let mut new_r = r.with_value(offset);
+
+        if offset < r.get() {
+            new_r = new_r.next_cycle();
+        }
+
+        self.store_r_pos(new_r, Ordering::Release);
     }
 
     pub fn write(&self, bytes: &[u8]) -> Result<(), WriteError> {
         let len = bytes.len();
         let leb_len = size_of_leb128(len as u32);
 
-        let max_len = len + leb_len as usize + Self::ALIGN as usize - 1;
-        if max_len > self.len as usize / 2 {
+        let overhead_len = leb_len + Self::ALIGN - 1;
+        // Can't underflow because of Self::MIN_LEN check in Self::init.
+        if len > (self.len / 2 - overhead_len) as usize {
             // Don't try to write messages over half the length of the buffer.
             return Err(WriteError::TooLarge(len));
         }
-        let len = len as u32;
-
-        // Have to spin to make writes atomic.
-        struct LockGuard<'a>(&'a AtomicU32);
-
-        impl Drop for LockGuard<'_> {
-            fn drop(&mut self) {
-                self.0.store(0, Ordering::Release);
-            }
-        }
-
-        let _guard = loop {
-            if self
-                .lock
-                .compare_exchange_weak(0, 1, Ordering::Acquire, Ordering::Relaxed)
-                .is_ok()
-            {
-                break LockGuard(&self.lock);
-            }
-
-            while self.lock.load(Ordering::Relaxed) == 1 {
-                hint::spin_loop();
-            }
-        };
-
-        let w = self.w.load(Ordering::Relaxed);
 
         let buf = self.buf();
-        let write_start = unsafe { buf.add(w as usize) };
+        let len = len as u32;
 
-        let mut new_pos = (w + leb_len).next_multiple_of(Self::ALIGN);
+        let mut new_pos = self.start_pos();
+        let mut new_w = new_pos;
 
-        let r = self.r.load(Ordering::Acquire);
-        let mut w_left_of_r = w < r;
+        let w = self
+            .try_update_w_pos(Ordering::AcqRel, Ordering::Relaxed, |w| {
+                new_pos = (w + leb_len).next_multiple_of(Self::ALIGN);
 
-        // Using LEB128_CAP to make sure that `w` cannot reach `r`.
-        if new_pos + len + LEB128_CAP >= self.len {
-            new_pos = 0;
-            w_left_of_r = true;
-        }
+                // Using Self::MAX_OVERHEAD to make sure that `w` cannot reach `r`.
+                if let (overflowed, true) = new_pos.overflowing_add(len + Self::MAX_OVERHEAD) {
+                    new_pos = overflowed;
+                }
 
-        if w_left_of_r && new_pos + len + LEB128_CAP >= r {
-            return Err(WriteError::Full);
+                new_w = new_pos + len;
+
+                let r = self.load_r_pos(Ordering::Acquire);
+
+                if new_w + Self::MAX_OVERHEAD >= r.next_cycle() {
+                    // Wrapped past `r`, buffer is full.
+                    return None;
+                }
+
+                Some(new_w)
+            })
+            .map_err(|_| WriteError::Full)?;
+
+        unsafe {
+            write_leb128(buf.add(w.get()), len);
         }
 
         unsafe {
-            write_leb128(write_start, len);
-        }
-
-        unsafe {
-            NonNull::copy_to_nonoverlapping(
-                NonNull::from_ref(bytes).cast(),
-                buf.add(new_pos as usize),
-                bytes.len(),
-            );
+            buf.add(new_pos.get())
+                .copy_from_nonoverlapping(NonNull::from_ref(bytes).cast(), bytes.len());
         };
 
-        self.w.store(new_pos + len, Ordering::Release);
+        // The compare exchange loop above assigns each message a unique `w` value,
+        // so another atomic rmw is not necessary.
+        while self.load_c_pos(Ordering::Relaxed) != w {
+            hint::spin_loop();
+        }
+        self.store_c_pos(new_w, Ordering::Release);
 
         Ok(())
     }
@@ -177,9 +176,117 @@ impl BipBuffer {
     fn buf(&self) -> NonNull<u8> {
         unsafe { self.buf.get(NonNull::from_ref(self).cast()) }
     }
+
+    fn start_pos(&self) -> BufferPos {
+        BufferPos::new(0, self.len)
+    }
+
+    fn load_r_pos(&self, order: Ordering) -> BufferPos {
+        BufferPos::new(self.r.load(order), self.len)
+    }
+
+    fn store_r_pos(&self, r: BufferPos, order: Ordering) {
+        self.r.store(r.value, order);
+    }
+
+    fn try_update_w_pos(
+        &self,
+        set_order: Ordering,
+        fetch_order: Ordering,
+        mut f: impl FnMut(BufferPos) -> Option<BufferPos>,
+    ) -> Result<BufferPos, WriteError> {
+        match self.w.try_update(set_order, fetch_order, |w| {
+            f(BufferPos::new(w, self.len)).map(|w| w.value)
+        }) {
+            Ok(value) => Ok(BufferPos::new(value, self.len)),
+            Err(_) => Err(WriteError::Full),
+        }
+    }
+
+    fn load_c_pos(&self, order: Ordering) -> BufferPos {
+        BufferPos::new(self.c.load(order), self.len)
+    }
+
+    fn store_c_pos(&self, r: BufferPos, order: Ordering) {
+        self.c.store(r.value, order);
+    }
 }
 
-const LEB128_CAP: u32 = size_of_leb128(u32::MAX);
+impl BufferPos {
+    const fn new(value: u64, len: u32) -> Self {
+        Self { value, len }
+    }
+
+    const fn with_value(mut self, value: usize) -> Self {
+        let mask = (self.len as u64).wrapping_neg();
+        self.value = (self.value & mask) | (value as u64 & !mask);
+        self
+    }
+
+    const fn get(self) -> usize {
+        (self.value as u32 & (self.len - 1)) as usize
+    }
+
+    const fn overflowing_add(self, rhs: u32) -> (Self, bool) {
+        let mask = (self.len as u64).wrapping_neg();
+
+        let mut new = self.value.wrapping_add(rhs as u64);
+
+        let new_masked = new & mask;
+        let old_masked = self.value & mask;
+
+        let overflowed = new_masked != old_masked;
+        if overflowed {
+            new = new_masked;
+        }
+
+        (Self { value: new, ..self }, overflowed)
+    }
+
+    const fn checked_add(self, rhs: u32) -> Option<Self> {
+        match self.overflowing_add(rhs) {
+            (new, false) => Some(new),
+            (_, true) => None,
+        }
+    }
+
+    const fn next_multiple_of(self, rhs: u32) -> Self {
+        self.checked_next_multiple_of(rhs)
+            .expect("arithmetic overflow")
+    }
+
+    const fn checked_next_multiple_of(self, rhs: u32) -> Option<Self> {
+        match (self.value as u32 & (self.len - 1)) % rhs {
+            0 => Some(self),
+            rem => self.checked_add(rhs - rem),
+        }
+    }
+
+    const fn next_cycle(mut self) -> Self {
+        self.value = self.value.wrapping_add(self.len as u64);
+        self
+    }
+}
+
+impl ops::Add<u32> for BufferPos {
+    type Output = Self;
+
+    fn add(self, rhs: u32) -> Self::Output {
+        self.checked_add(rhs).expect("arithmetic overflow")
+    }
+}
+
+impl PartialEq for BufferPos {
+    fn eq(&self, other: &Self) -> bool {
+        self.value.eq(&other.value)
+    }
+}
+
+impl PartialOrd for BufferPos {
+    fn partial_cmp(&self, other: &Self) -> Option<cmp::Ordering> {
+        Some(self.value.cmp(&other.value))
+    }
+}
 
 /// Little endian base 128 implementation. Set high bit indicates the end.
 const fn size_of_leb128(value: u32) -> u32 {
@@ -195,42 +302,55 @@ const fn size_of_leb128(value: u32) -> u32 {
 ///
 /// `cursor` must point to the start of a properly encoded LEB128 number (as written by
 /// [`write_leb128`]).
-unsafe fn read_leb128(cursor: &mut NonNull<u8>) -> u32 {
-    let mut x = 0u32;
-    let mut pos = 0u32;
-    while pos < u32::BITS {
+unsafe fn read_leb128(ptr: NonNull<u8>) -> (u32, u32) {
+    let mut x = 0;
+
+    let mut bit_pos = 0;
+    let mut byte_pos = 0;
+
+    while bit_pos < u32::BITS {
         let byte = unsafe {
-            let byte = cursor.read();
-            *cursor = cursor.add(1);
+            let byte = ptr.add(byte_pos as usize).read();
+            byte_pos += 1;
             byte
         };
+
         if byte & 0x80 != 0 {
-            return x | ((byte & 0x7f) as u32).wrapping_shl(pos);
+            x |= ((byte & 0x7f) as u32).wrapping_shl(bit_pos);
+            break;
         }
-        x |= (byte as u32).wrapping_shl(pos);
-        pos = pos.wrapping_add(7);
+
+        x |= (byte as u32).wrapping_shl(bit_pos);
+        bit_pos = bit_pos.wrapping_add(7);
     }
-    x
+
+    (x, byte_pos)
 }
 
 /// Little endian base 128 implementation. Set high bit indicates the end.
 ///
 /// # Safety
 ///
-/// The caller must ensure there are enough safely writable bytes for [`size_of_leb128`] of `x`
+/// The caller must ensure there are enough writable bytes for [`size_of_leb128(x)`](size_of_leb128)
 /// writes.
-unsafe fn write_leb128(mut cursor: NonNull<u8>, mut x: u32) {
+unsafe fn write_leb128(ptr: NonNull<u8>, mut x: u32) -> u32 {
+    let mut pos = 0;
+
     loop {
         let byte = unsafe {
-            let byte = cursor.as_mut();
-            cursor = cursor.add(1);
+            let byte = ptr.add(pos as usize).as_mut();
+            pos += 1;
             byte
         };
+
         if x <= 0x7f {
             *byte = x as u8 | 0x80;
-            return;
+            break;
         }
+
         *byte = (x & 0x7f) as u8;
         x >>= 7;
     }
+
+    pos
 }

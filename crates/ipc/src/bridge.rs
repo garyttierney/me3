@@ -1,18 +1,18 @@
 use std::{
     io, mem,
-    ops::{Deref, DerefMut},
     panic::UnwindSafe,
     process::Command,
-    sync::{atomic::AtomicU32, Arc, LazyLock},
+    sync::{Arc, LazyLock},
 };
 
 use me3_env::{deserialize_from_env, serialize_into_command};
-use rkyv::rancor;
+use rkyv::{api::high::deserialize, rancor, Archive};
 
 pub(crate) use crate::bridge::channel::SendError;
 pub use crate::bridge::channel::{RecvError, RecvSpanGuard, SpanError};
 use crate::{
     bridge::{
+        channel::SendRecvError,
         mapping::{FileMapping, FileView},
         shared::SharedBridge,
     },
@@ -23,6 +23,7 @@ use crate::{
     },
 };
 
+mod atomic;
 mod buffer;
 mod channel;
 mod mapping;
@@ -65,7 +66,7 @@ pub enum BridgeError {
 }
 
 #[derive(Clone)]
-pub struct LogWriter<F: Fn(Box<str>) -> MsgToParent + Clone> {
+pub struct LogWriter<F: Fn(&str) -> MsgToParent<'_> + Clone> {
     bridge: BridgeToParent,
     to_msg: F,
 }
@@ -104,7 +105,7 @@ pub fn to_child(size_mb: u32, command: &mut Command) -> Result<BridgeToChild, Br
         return Err(BridgeError::Size(size_mb));
     }
 
-    let size = size_of::<SharedBridge>() + size_mb as usize * 1024 * 1024;
+    let size = size_of::<SharedBridge>() + size_mb.next_power_of_two() as usize * 1024 * 1024;
 
     let file_mapping = FileMapping::open(size)?;
     let file_view = file_mapping.to_view()?;
@@ -130,10 +131,10 @@ impl BridgeToParent {
     #[inline]
     pub fn console_log_writer(
         &self,
-    ) -> LogWriter<impl Fn(Box<str>) -> MsgToParent + Clone + 'static> {
+    ) -> LogWriter<impl Fn(&str) -> MsgToParent<'_> + Clone + 'static> {
         LogWriter {
             bridge: self.clone(),
-            to_msg: MsgToParent::ConsoleLog,
+            to_msg: |s| MsgToParent::ConsoleLog(s.as_bytes()),
         }
     }
 
@@ -142,29 +143,50 @@ impl BridgeToParent {
     ///
     /// The writer will error if it receives invalid UTF-8.
     #[inline]
-    pub fn file_log_writer(&self) -> LogWriter<impl Fn(Box<str>) -> MsgToParent + Clone + 'static> {
+    pub fn file_log_writer(&self) -> LogWriter<impl Fn(&str) -> MsgToParent<'_> + Clone + 'static> {
         LogWriter {
             bridge: self.clone(),
-            to_msg: MsgToParent::FileLog,
+            to_msg: |s| MsgToParent::FileLog(s.as_bytes()),
         }
     }
 
     /// Fulfill a RPC request from the parent process with the appropriate function.
     ///
     /// Sends a [`MsgToParent::Response`] to the parent process.
-    pub fn fulfill<Req, F>(&self, (id, req): (RequestId, Request), f: F) -> Result<(), SendError>
+    pub fn fulfill<Req, F>(
+        &self,
+        req: &<(RequestId, Request) as Archive>::Archived,
+        f: F,
+    ) -> Result<(), SendRecvError>
     where
         Req: ConvertRequest + UnwindSafe,
         F: FnOnce(Req) -> Req::Res + UnwindSafe,
     {
-        let res = req.fulfill(f).map(Req::Res::into_res);
+        let req = deserialize(req).map_err(|e| SendRecvError::Recv(RecvError::Deserialize(e)))?;
+        self.fulfill_unarchived(req, f)?;
+        Ok(())
+    }
+
+    /// Fulfill a RPC request from the parent process with the appropriate function.
+    ///
+    /// Sends a [`MsgToParent::Response`] to the parent process.
+    pub fn fulfill_unarchived<Req, F>(
+        &self,
+        (id, req): (RequestId, Request),
+        f: F,
+    ) -> Result<(), SendError>
+    where
+        Req: ConvertRequest + UnwindSafe,
+        F: FnOnce(Req) -> Req::Res + UnwindSafe,
+    {
+        let res = Request::fulfill(req, f).map(Req::Res::into_res);
         self.send(MsgToParent::Response((id, res)))?;
         Ok(())
     }
 
     /// Send a [`MsgToParent`] to the parent process.
     pub fn send(&self, msg: MsgToParent) -> Result<(), SendError> {
-        self.shared.to_parent.send::<_, rancor::Error>(msg)
+        self.shared.to_parent.send(msg)
     }
 
     /// Receive messages from the parent process.
@@ -203,20 +225,20 @@ impl BridgeToChild {
     /// Receive messages from the child process.
     ///
     /// Only one thread can be in this span at a time.
-    pub fn enter_recv_span(
+    pub fn enter_recv_span<'a>(
         &self,
-    ) -> Result<RecvSpanGuard<'_, MsgToParent, rancor::Error>, SpanError> {
+    ) -> Result<RecvSpanGuard<'_, MsgToParent<'a>, rancor::Error>, SpanError> {
         self.shared.to_parent.enter_recv_span()
     }
 }
 
-impl<F: Fn(Box<str>) -> MsgToParent + Clone> io::Write for LogWriter<F> {
+impl<F: Fn(&str) -> MsgToParent<'_> + Clone> io::Write for LogWriter<F> {
     #[inline]
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let str = str::from_utf8(buf).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
 
         self.bridge
-            .send((self.to_msg)(str.into()))
+            .send((self.to_msg)(str))
             .map_err(io::Error::other)?;
 
         Ok(str.len())
@@ -232,29 +254,6 @@ impl<F: Fn(Box<str>) -> MsgToParent + Clone> io::Write for LogWriter<F> {
 impl From<io::Error> for BridgeError {
     fn from(error: io::Error) -> Self {
         Self::Os(Arc::new(error))
-    }
-}
-
-#[repr(C, align(128))]
-struct PaddedAtomicU32(AtomicU32);
-
-impl PaddedAtomicU32 {
-    pub const fn new(value: u32) -> Self {
-        Self(AtomicU32::new(value))
-    }
-}
-
-impl Deref for PaddedAtomicU32 {
-    type Target = AtomicU32;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl DerefMut for PaddedAtomicU32 {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
     }
 }
 
