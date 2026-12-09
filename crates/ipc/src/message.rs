@@ -1,16 +1,16 @@
-use rkyv::{Archive, Deserialize, Serialize};
+use rkyv::{with::InlineAsBox, Archive, Deserialize, Serialize};
 
 use crate::request::{Request, RequestError, RequestId, Response};
 
 /// Messages that can be received by
 /// [`BridgeToChild::recv_loop`](crate::bridge::BridgeToChild::recv_loop).
 #[derive(Clone, Archive, Serialize, Deserialize)]
-pub enum MsgToParent {
+pub enum MsgToParent<'a> {
     /// A single log message from the child process meant for the console.
-    ConsoleLog(Box<str>),
+    ConsoleLog(#[rkyv(with = InlineAsBox)] &'a [u8]),
 
     /// A single log message from the child process meant for the log file.
-    FileLog(Box<str>),
+    FileLog(#[rkyv(with = InlineAsBox)] &'a [u8]),
 
     /// RPC response coming from the child process.
     ///

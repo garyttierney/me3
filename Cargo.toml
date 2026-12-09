@@ -61,7 +61,7 @@ pelite = "0.10"
 rayon = "1"
 rdvec = "0.2.1"
 regex = "1"
-rkyv = { version = "0.8.14", features = ["indexmap-2"] }
+rkyv = { version = "0.8.18", features = ["indexmap-2"] }
 schemars = "1.2"
 sentry = { version = "0.48", default-features = false }
 serde = "1"

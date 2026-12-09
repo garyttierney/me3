@@ -12,10 +12,10 @@ use std::{
 };
 
 use me3_launcher_attach_protocol::{AttachRequest, AttachResult, LaunchRequest, LaunchResult};
-use rkyv::{Archive, Deserialize, Serialize};
+use rkyv::{api::high::deserialize, Archive, Deserialize, Serialize};
 
 use crate::{
-    bridge::SendError,
+    bridge::{RecvError, SendError},
     identity_hasher::IdentityBuildHasher,
     request::convert::{
         ConvertRequest, ConvertResponse, TryFromRequestError, TryFromResponseError,
@@ -107,8 +107,12 @@ impl Request {
 
 impl Response {
     /// Forward the response to the waiting thread to unblock it.
-    pub fn forward(res: (RequestId, Result<Self, RequestError>)) {
+    pub fn forward(
+        res: &<(RequestId, Result<Self, RequestError>) as Archive>::Archived,
+    ) -> Result<(), RecvError> {
+        let res = deserialize(res).map_err(RecvError::Deserialize)?;
         AwaitedResponse::forward_response(res);
+        Ok(())
     }
 }
 

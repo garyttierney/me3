@@ -14,7 +14,7 @@ rkyv.workspace = true
 serde = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc.workspace = true
 tempfile.workspace = true
 
@@ -24,6 +24,7 @@ windows-sys = { workspace = true, features = [
     "Win32_Storage_FileSystem",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
+    "Win32_System_Threading",
 ] }
 
 [lints]

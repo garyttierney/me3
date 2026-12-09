@@ -3,9 +3,14 @@
 use std::{panic::AssertUnwindSafe, process};
 
 use me3_env::TelemetryVars;
-use me3_ipc::{bridge::BridgeToParent, message::MsgToChild};
+use me3_ipc::{
+    bridge::BridgeToParent,
+    message::ArchivedMsgToChild,
+    request::{Request, RequestId},
+};
 use me3_launcher_attach_protocol::LaunchResult;
 use me3_telemetry::TelemetryConfig;
+use rkyv::api::high::deserialize;
 use tracing::{info, instrument};
 
 use crate::game::Game;
@@ -14,23 +19,25 @@ mod game;
 mod steam;
 mod wine;
 
-#[instrument(skip_all)]
+#[instrument(err, skip_all)]
 fn run(bridge: BridgeToParent) -> eyre::Result<()> {
     info!("Launcher started");
 
     let launch_request = {
-        let recv_span = bridge.enter_recv_span()?;
+        let mut recv_span = bridge.enter_recv_span()?;
         let msg = recv_span.recv()?;
 
-        match msg {
-            MsgToChild::Request(req) => req,
-            MsgToChild::Exit => process::exit(1),
+        match &*msg {
+            ArchivedMsgToChild::Request(req) => {
+                deserialize::<(RequestId, Request), rkyv::rancor::Error>(req)?
+            }
+            ArchivedMsgToChild::Exit => process::exit(1),
         }
     };
 
     let mut game = Game::new();
 
-    bridge.fulfill(launch_request, {
+    bridge.fulfill_unarchived(launch_request, {
         let mut game = AssertUnwindSafe(&mut game);
         move |request| game.launch(request)
     })?;

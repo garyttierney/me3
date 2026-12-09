@@ -22,8 +22,7 @@
         "clear": true
       },
       "dependsOn": [
-        "rust: cargo build all (windows)",
-        "rust: cargo build cli (linux)"
+        "rust: cargo build all (windows)"
       ],
       "command": "cargo run --target x86_64-unknown-linux-musl -- ${input:command}",
       "problemMatcher": []
