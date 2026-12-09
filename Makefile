@@ -44,7 +44,7 @@ $(DESTDIR)/vendor.tar.zstd: Cargo.lock
 	    $@
 
 $(DESTDIR)/CHANGELOG.pdf: CHANGELOG.md
-	pandoc -t html $< -o $@
+	pandoc -t html --pdf-engine=weasyprint $< -o $@
 
 $(DESTDIR)/me3 $(DESTDIR)/me3.debug:
 	$(call cargo_build,$(linux_target_triple),me3-cli)

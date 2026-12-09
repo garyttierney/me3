@@ -7,9 +7,9 @@ runs:
       shell: bash
       run: sudo apt-get update
 
-    - name: Install NSIS and wkhtmltopdf
+    - name: Install NSIS and weasyprint
       shell: bash
-      run: sudo apt install --install-recommends nsis wkhtmltopdf
+      run: sudo apt install --install-recommends nsis weasyprint
 
     - name: Install LLVM
       shell: bash
