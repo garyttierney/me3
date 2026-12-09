@@ -169,16 +169,18 @@ impl KnownDirs {
         let target_dir = manifest_dir.join("../../target");
 
         // Select the target with the most recent modified timestamp.
-        let (newest_target_dir, _) = mod_host_targets!("msvc", "gnu", "gnullvm")
+        let (newest_target, _) = mod_host_targets!("msvc", "gnu", "gnullvm")
             .into_iter()
             .map(|target| {
                 let path = target_dir.join(target);
-                let modified = std::fs::metadata(path).and_then(|stat| stat.modified());
-                (target, modified.ok())
+                let modified = std::fs::metadata(&path).and_then(|stat| stat.modified());
+                (path, modified.ok())
             })
             .max_by_key(|(_, modified)| *modified)?;
 
-        Some(Path::new(newest_target_dir).into())
+        let newest_target_dir = newest_target.parent()?;
+
+        Some(newest_target_dir.into())
     }
 
     /// Discover the candidate paths to me3 configuration directories, ordered from least priority
