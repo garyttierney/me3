@@ -13,7 +13,7 @@ SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct)
 COMMIT ?= $(shell git rev-parse --verify HEAD)
 RUSTFLAGS ?=
 
-linux_target_triple = x86_64-unknown-linux-gnu
+linux_target_triple = x86_64-unknown-linux-musl
 linux_tarball_path := $(abspath $(DESTDIR)/me3-linux-amd64.tar.gz)
 windows_target_triple = x86_64-pc-windows-msvc
 windows_zip_path := $(abspath $(DESTDIR)/me3-windows-amd64.zip)
