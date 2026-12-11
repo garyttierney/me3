@@ -300,6 +300,14 @@
           ],
           "default": null
         },
+        "savefile_exts": {
+          "description": "Savefile extensions to override (in the default savefile directory).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
         "start_online": {
           "description": "Starts the game with multiplayer server connectivity enabled.",
           "type": [

@@ -84,6 +84,11 @@ impl Profile {
         self.profile.savefile()
     }
 
+    /// Get the savefile extensions that may be overridden by this profile.
+    pub fn savefile_exts(&self) -> Vec<String> {
+        self.profile.savefile_exts()
+    }
+
     /// Returns misc. options set by this profile.
     pub fn options(&self) -> ProfileOptions {
         ProfileOptions {

@@ -1,6 +1,7 @@
 use std::{
     alloc::{GlobalAlloc, Layout},
     fs, mem,
+    ops::Deref,
     path::{Path, PathBuf},
     ptr::NonNull,
     sync::Arc,
@@ -35,7 +36,14 @@ pub fn attach_override(
         let span = Span::current();
         let override_name = override_name.clone();
 
-        mapping.add_savefile_override(savefile_dir, move |current_path| {
+        let savefile_exts = attach_config
+            .savefile_exts
+            .iter()
+            .map(String::deref)
+            .chain(["sl2"])
+            .collect::<Vec<_>>();
+
+        mapping.add_savefile_override(&savefile_dir, &savefile_exts, move |current_path| {
             let _span_guard = span.enter();
 
             // Panic on failure instead of loading the user's primary savefile instead
@@ -46,6 +54,8 @@ pub fn attach_override(
                 )
                 .expect(SL_FATAL_ERROR)
         })?;
+
+        info!("overriding extensions {savefile_exts:?} in {savefile_dir:?}");
     }
 
     Ok(())
