@@ -31,7 +31,7 @@ windows = { workspace = true, features = [
 [dependencies.sentry]
 workspace = true
 default-features = false
-features = ["tracing", "backtrace", "contexts", "debug-images", "panic", "ureq", "native-tls", "release-health"]
+features = ["tracing", "backtrace", "contexts", "debug-images", "panic", "ureq", "rustls", "release-health"]
 optional = true
 
 [build-dependencies]

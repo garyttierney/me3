@@ -70,11 +70,12 @@ strum = "0.28"
 strum_macros = "0.28"
 tempfile = "3"
 thiserror = "2"
+tikv-jemallocator = "0.8"
 toml = { version = "1.1.2", features = ["preserve_order"] }
 tracing = { version = "0.1", features = ["release_max_level_debug"] }
 tracing-error = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false }
-ureq = { version = "3", default-features = false, features = ["native-tls"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 windows = "0.62"
 xxhash-rust = { version = "0.8", features = ["std", "xxh3"] }
 indexmap = { version = "2.14.0", features = ["serde"] }

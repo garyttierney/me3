@@ -16,6 +16,10 @@ mod commands;
 pub mod db;
 pub mod output;
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 #[derive(Parser)]
 #[command(
     name = "me3",

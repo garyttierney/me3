@@ -25,7 +25,7 @@
         "rust: cargo build all (windows)",
         "rust: cargo build cli (linux)"
       ],
-      "command": "cargo run --target x86_64-unknown-linux-gnu -- ${input:command}",
+      "command": "cargo run --target x86_64-unknown-linux-musl -- ${input:command}",
       "problemMatcher": []
     },
     {
@@ -72,7 +72,7 @@
         "-p",
         "me3-cli",
         "--target",
-        "x86_64-unknown-linux-gnu"
+        "x86_64-unknown-linux-musl"
       ],
       "problemMatcher": [],
       "presentation": {
