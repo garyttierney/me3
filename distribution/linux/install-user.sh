@@ -17,7 +17,9 @@ install -Dpm 0644 -t "${datadir}/icons/hicolor/128x128/apps" dist/me3.png
 # install example profiles
 if [ ! -d "${confdir}/me3/profiles" ]; then
     install -Dpm 0644 -t "${confdir}/me3/profiles" ./*.me3
-    mkdir "${confdir}/me3/profiles/eldenring-mods"
-    mkdir "${confdir}/me3/profiles/nightreign-mods"
+    mkdir "${confdir}/me3/profiles/darksouls3-mods"
     mkdir "${confdir}/me3/profiles/sekiro-mods"
+    mkdir "${confdir}/me3/profiles/eldenring-mods"
+    mkdir "${confdir}/me3/profiles/armoredcore6-mods"
+    mkdir "${confdir}/me3/profiles/nightreign-mods"
 fi

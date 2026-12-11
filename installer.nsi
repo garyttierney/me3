@@ -217,31 +217,38 @@ Section "Main Application" SEC01
     CreateDirectory "$LOCALAPPDATA\garyttierney\me3\config\profiles\darksouls3-mods"
     nsExec::Exec '"$INSTDIR\bin\me3.exe" profile create -g ds3 --package darksouls3-mods darksouls3-default'
 
+    CreateDirectory "$LOCALAPPDATA\garyttierney\me3\config\profiles\sekiro-mods"
+    nsExec::Exec '"$INSTDIR\bin\me3.exe" profile create -g sdt --package sekiro-mods sekiro-default'
+
     CreateDirectory "$LOCALAPPDATA\garyttierney\me3\config\profiles\eldenring-mods"
     nsExec::Exec '"$INSTDIR\bin\me3.exe" profile create -g er --package eldenring-mods eldenring-default'
 
+    CreateDirectory "$LOCALAPPDATA\garyttierney\me3\config\profiles\armoredcore6-mods"
+    nsExec::Exec '"$INSTDIR\bin\me3.exe" profile create -g ac6 --package armoredcore6-mods armoredcore6-default'
+
     CreateDirectory "$LOCALAPPDATA\garyttierney\me3\config\profiles\nightreign-mods"
     nsExec::Exec '"$INSTDIR\bin\me3.exe" profile create -g nr --package nightreign-mods nightreign-default'
-
-    CreateDirectory "$LOCALAPPDATA\garyttierney\me3\config\profiles\sekiro-mods"
-    nsExec::Exec '"$INSTDIR\bin\me3.exe" profile create -g sekiro --package sekiro-mods sekiro-default'
 
     CreateDirectory "$SMPROGRAMS\me3"
     CreateShortCut "$SMPROGRAMS\me3\DARK SOULS III (me3).lnk" "$INSTDIR\bin\me3.exe" \
       "launch -p darksouls3-default" "$INSTDIR\assets\me3.ico" "" "" \
       "" "Launch DARK SOULS III with the darksouls3-default mod profile"
 
+    CreateShortCut "$SMPROGRAMS\me3\SEKIRO (me3).lnk" "$INSTDIR\bin\me3.exe" \
+      "launch -p sekiro-default" "$INSTDIR\assets\me3.ico" "" "" \
+      "" "Launch SEKIRO with the sekiro-default mod profile"
+
     CreateShortCut "$SMPROGRAMS\me3\ELDEN RING (me3).lnk" "$INSTDIR\bin\me3.exe" \
       "launch -p eldenring-default" "$INSTDIR\assets\me3.ico" "" "" \
       "" "Launch ELDEN RING with the eldenring-default mod profile"
 
+    CreateShortCut "$SMPROGRAMS\me3\ARMORED CORE VI (me3).lnk" "$INSTDIR\bin\me3.exe" \
+      "launch -p armoredcore6-default" "$INSTDIR\assets\me3.ico" "" "" \
+      "" "Launch ARMORED CORE VI with the armoredcore6-default mod profile"
+
     CreateShortCut "$SMPROGRAMS\me3\NIGHTREIGN (me3).lnk" "$INSTDIR\bin\me3.exe" \
       "launch -p nightreign-default" "$INSTDIR\assets\me3.ico" "" "" \
       "" "Launch NIGHTREIGN with the nightreign-default mod profile"
-
-    CreateShortCut "$SMPROGRAMS\me3\SEKIRO (me3).lnk" "$INSTDIR\bin\me3.exe" \
-      "launch -p sekiro-default" "$INSTDIR\assets\me3.ico" "" "" \
-      "" "Launch SEKIRO with the sekiro-default mod profile"
 
     !insertmacro CreateInternetShortcutWithIcon "$SMPROGRAMS\me3\Documentation.URL" "https://me3.readthedocs.io" "$INSTDIR\assets\me3.ico"
 
@@ -279,9 +286,10 @@ Section "Uninstall"
     Delete "$INSTDIR\README.txt"
     Delete "$INSTDIR\assets\me3.ico"
     Delete "$SMPROGRAMS\me3\DARK SOULS III (me3).lnk"
-    Delete "$SMPROGRAMS\me3\ELDEN RING (me3).lnk"
-    Delete "$SMPROGRAMS\me3\NIGHTREIGN (me3).lnk"
     Delete "$SMPROGRAMS\me3\SEKIRO (me3).lnk"
+    Delete "$SMPROGRAMS\me3\ELDEN RING (me3).lnk"
+    Delete "$SMPROGRAMS\me3\ARMORED CORE VI (me3).lnk"
+    Delete "$SMPROGRAMS\me3\NIGHTREIGN (me3).lnk"
     Delete "$SMPROGRAMS\me3\Documentation.URL"
 
     RMDir "$SMPROGRAMS\me3"

@@ -1,0 +1,8 @@
+profileVersion = "v1"
+
+[[supports]]
+game = "armoredcore6"
+
+[[package]]
+id = "default-mods"
+path = "armoredcore6-mods"
