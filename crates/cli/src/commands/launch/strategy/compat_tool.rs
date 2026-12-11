@@ -215,11 +215,24 @@ impl CompatToolLaunchStrategy {
             .into_os_string();
 
         if let Some(existing_ld_preload) = std::env::var_os("LD_PRELOAD") {
-            ld_preload.push(" ");
-            ld_preload.push(&existing_ld_preload);
+            debug!(?existing_ld_preload, "LD_PRELOAD is already set");
+
+            if existing_ld_preload
+                .as_encoded_bytes()
+                .split(|c| matches!(*c, b' ' | b':' | b';'))
+                .any(|maybe_path| maybe_path.ends_with(b"gameoverlayrenderer.so"))
+            {
+                ld_preload = existing_ld_preload;
+            } else {
+                ld_preload.push(":");
+                ld_preload.push(&existing_ld_preload);
+            }
         }
 
+        debug!(?ld_preload, "setting new LD_PRELOAD");
+
         command.env("LD_PRELOAD", ld_preload);
+
         Ok(())
     }
 }
