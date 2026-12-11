@@ -60,6 +60,9 @@ pub struct AttachConfig {
     /// Name of an alternative savefile to use (in the default savefile directory).
     pub savefile: Option<String>,
 
+    /// Savefile extensions to override (in the default savefile directory).
+    pub savefile_exts: Vec<String>,
+
     /// Path to the cache directory.
     #[rkyv(with = AsOptionString)]
     pub cache_path: Option<PathBuf>,

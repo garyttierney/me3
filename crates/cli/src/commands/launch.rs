@@ -145,35 +145,43 @@ pub struct LaunchArgs {
 
     /// Name of a profile in the me3 profile dir, or path to a ModProfile (TOML or JSON).
     #[arg(
-            short('p'),
-            long("profile"),
-            help_heading = "Mod configuration",
-            value_hint = clap::ValueHint::FilePath,
-        )]
+        short('p'),
+        long("profile"),
+        help_heading = "Mod configuration",
+        value_hint = clap::ValueHint::FilePath,
+    )]
     profile: Option<String>,
 
     /// Path to package directory (asset override mod) [repeatable option]
     #[arg(
-            long("package"),
-            action = clap::ArgAction::Append,
-            help_heading = "Mod configuration",
-            value_hint = clap::ValueHint::DirPath,
-        )]
+        long("package"),
+        action = clap::ArgAction::Append,
+        help_heading = "Mod configuration",
+        value_hint = clap::ValueHint::DirPath,
+    )]
     packages: Vec<PathBuf>,
 
     /// Path to DLL file (native DLL mod) [repeatable option]
     #[arg(
-            short('n'),
-            long("native"),
-            action = clap::ArgAction::Append,
-            help_heading = "Mod configuration",
-            value_hint = clap::ValueHint::FilePath,
-        )]
+        short('n'),
+        long("native"),
+        action = clap::ArgAction::Append,
+        help_heading = "Mod configuration",
+        value_hint = clap::ValueHint::FilePath,
+    )]
     natives: Vec<PathBuf>,
 
     /// Name of an alternative savefile to use (in the default savefile directory).
     #[arg(long("savefile"), help_heading = "Mod configuration")]
     savefile: Option<String>,
+
+    /// Savefile extensions to override (in the default savefile directory).
+    #[arg(
+        long("savefile-exts"), 
+        action = clap::ArgAction::Append,
+        help_heading = "Mod configuration"
+    )]
+    savefile_exts: Vec<String>,
 
     /// Additional arguments to pass to the game process.
     #[arg(last = true)]
@@ -282,6 +290,9 @@ impl LaunchArgs {
 
         let savefile = self.savefile.clone().or_else(|| profile.savefile());
 
+        let mut savefile_exts = profile.savefile_exts();
+        savefile_exts.extend(self.savefile_exts.iter().cloned());
+
         if let Some(savefile) = &savefile {
             // https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
             let is_windows_path_reserved_char = |c: char| {
@@ -310,6 +321,7 @@ impl LaunchArgs {
             natives,
             early_natives,
             savefile,
+            savefile_exts,
             cache_path: cache_path.map(|path| path.into_path_buf()),
             suspend: self.suspend,
             boot_boost: opts.boot_boost.unwrap_or(true),

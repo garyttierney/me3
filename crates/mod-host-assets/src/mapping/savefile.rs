@@ -1,27 +1,41 @@
 use std::{
+    collections::HashSet,
     ffi::OsStr,
     io,
     path::{Path, PathBuf},
     sync::OnceLock,
 };
 
+use xxhash_rust::xxh3::Xxh3DefaultBuilder;
+
 use crate::mapping::{Generation, VfsKey, VfsOverride};
 
 pub struct SavefileOverrideMapping {
     savefile_dir: VfsKey,
+    savefile_exts: HashSet<Box<OsStr>, Xxh3DefaultBuilder>,
     override_path: OnceLock<(VfsOverride<'static>, VfsOverride<'static>)>,
     on_override: Box<dyn Fn(&Path) -> PathBuf + Send + Sync>,
 }
 
 impl SavefileOverrideMapping {
     #[inline]
-    pub fn new<P, F>(savefile_dir: P, f: F) -> io::Result<Self>
+    pub fn new<P, E, F>(savefile_dir: P, savefile_exts: &[E], f: F) -> io::Result<Self>
     where
         P: AsRef<Path>,
+        E: AsRef<str>,
         F: Fn(&Path) -> PathBuf + Send + Sync + 'static,
     {
+        let savefile_exts = savefile_exts
+            .iter()
+            .map(|ext| {
+                let ext = ext.as_ref().trim_prefix(".");
+                OsStr::new(ext).to_ascii_lowercase().into_boxed_os_str()
+            })
+            .collect();
+
         Ok(Self {
             savefile_dir: VfsKey::for_disk_path(savefile_dir.as_ref())?,
+            savefile_exts,
             override_path: OnceLock::new(),
             on_override: Box::new(f),
         })
@@ -43,11 +57,16 @@ impl SavefileOverrideMapping {
         path: &Path,
         key: &VfsKey,
     ) -> Option<&(VfsOverride<'static>, VfsOverride<'static>)> {
-        if path.extension() != Some(OsStr::new("sl2")) || !key.0.starts_with(&self.savefile_dir) {
+        if !key.0.starts_with(&self.savefile_dir) {
             return None;
         }
 
-        Some(self.override_path.get_or_init(|| {
+        let extension = path.extension()?.to_ascii_lowercase();
+        if !self.savefile_exts.contains(&*extension) {
+            return None;
+        }
+
+        let savefile_override = self.override_path.get_or_init(|| {
             let override_path = (self.on_override)(path);
 
             let override_path_bak = {
@@ -63,6 +82,8 @@ impl SavefileOverrideMapping {
                 VfsOverride::new(&override_path, Generation, display.into()),
                 VfsOverride::new(&override_path_bak, Generation, display_bak.into()),
             )
-        }))
+        });
+
+        Some(savefile_override)
     }
 }
