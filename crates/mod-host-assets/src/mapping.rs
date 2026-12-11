@@ -137,12 +137,18 @@ impl VfsOverrideMapping {
         self.scan_directories(iter::once(&package))
     }
 
-    pub fn add_savefile_override<P, F>(&mut self, savefile_dir: P, f: F) -> Result<(), io::Error>
+    pub fn add_savefile_override<P, E, F>(
+        &mut self,
+        savefile_dir: P,
+        savefile_exts: &[E],
+        f: F,
+    ) -> Result<(), io::Error>
     where
         P: AsRef<Path>,
+        E: AsRef<str>,
         F: Fn(&Path) -> PathBuf + Send + Sync + 'static,
     {
-        let savefile_override = SavefileOverrideMapping::new(savefile_dir, f)?;
+        let savefile_override = SavefileOverrideMapping::new(savefile_dir, savefile_exts, f)?;
         self.savefile_override = Some(savefile_override);
         Ok(())
     }

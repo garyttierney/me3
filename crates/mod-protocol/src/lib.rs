@@ -100,6 +100,12 @@ impl ModProfile {
         }
     }
 
+    pub fn savefile_exts(&self) -> Vec<String> {
+        match self {
+            ModProfile::V1(v1) => v1.savefile_exts.clone(),
+        }
+    }
+
     pub fn start_online(&self) -> Option<bool> {
         match self {
             ModProfile::V1(v1) => v1.start_online,
@@ -156,6 +162,10 @@ pub struct ModProfileV1 {
     /// Name of an alternative savefile to use (in the default savefile directory).
     #[serde(default)]
     savefile: Option<String>,
+
+    /// Savefile extensions to override (in the default savefile directory).
+    #[serde(default)]
+    savefile_exts: Vec<String>,
 
     /// Starts the game with multiplayer server connectivity enabled.
     #[serde(default)]
