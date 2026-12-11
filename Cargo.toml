@@ -70,6 +70,7 @@ strum = "0.28"
 strum_macros = "0.28"
 tempfile = "3"
 thiserror = "2"
+tikv-jemallocator = "0.8"
 toml = { version = "1.1.2", features = ["preserve_order"] }
 tracing = { version = "0.1", features = ["release_max_level_debug"] }
 tracing-error = "0.2"

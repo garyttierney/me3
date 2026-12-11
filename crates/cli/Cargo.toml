@@ -60,6 +60,9 @@ semver = "1.0.26"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(target_env = "musl")'.dependencies]
+tikv-jemallocator.workspace = true
+
 [build-dependencies]
 winresource = "0.1"
 
