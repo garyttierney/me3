@@ -70,12 +70,16 @@ dist-windows: $(windows_binaries) $(DESTDIR)/CHANGELOG.pdf
 	install -d "$(DESTDIR)/dist-windows/eldenring-mods" "$(DESTDIR)/dist-windows/nightreign-mods"
 	install -D -t "$(DESTDIR)/dist-windows/bin" $(windows_binaries)
 	install -Dm 0755 -t "$(DESTDIR)/dist-windows" \
-		distribution/windows/launch-eldenring-mods.bat \
-		distribution/windows/launch-nightreign-mods.bat \
+		distribution/windows/launch-darksouls3-mods.bat \
 		distribution/windows/launch-sekiro-mods.bat \
-		distribution/cross-platform/eldenring-default.me3 \
-		distribution/cross-platform/nightreign-default.me3 \
+		distribution/windows/launch-eldenring-mods.bat \
+		distribution/windows/launch-armoredcore6-mods.bat \
+		distribution/windows/launch-nightreign-mods.bat \
+		distribution/cross-platform/darksouls3-default.me3 \
 		distribution/cross-platform/sekiro-default.me3 \
+		distribution/cross-platform/eldenring-default.me3 \
+		distribution/cross-platform/armoredcore6-default.me3 \
+		distribution/cross-platform/nightreign-default.me3 \
 		$(DESTDIR)/CHANGELOG.pdf \
 		$(license_files)
 
@@ -85,12 +89,16 @@ dist-linux: $(windows_binaries) $(DESTDIR)/me3 $(DESTDIR)/CHANGELOG.pdf
 	install -Dm 0755 -t "$(DESTDIR)/dist-linux/bin/win64" $(windows_binaries)
 	install -Dm 0755 -t "$(DESTDIR)/dist-linux" \
 		distribution/linux/install-user.sh \
-		distribution/linux/launch-eldenring-mods.sh \
-		distribution/linux/launch-nightreign-mods.sh \
+		distribution/linux/launch-darksouls3-mods.sh \
 		distribution/linux/launch-sekiro-mods.sh \
-		distribution/cross-platform/eldenring-default.me3 \
-		distribution/cross-platform/nightreign-default.me3 \
+		distribution/linux/launch-eldenring-mods.sh \
+		distribution/linux/launch-armoredcore6-mods.sh \
+		distribution/linux/launch-nightreign-mods.sh \
+		distribution/cross-platform/darksouls3-default.me3 \
 		distribution/cross-platform/sekiro-default.me3 \
+		distribution/cross-platform/eldenring-default.me3 \
+		distribution/cross-platform/armoredcore6-default.me3 \
+		distribution/cross-platform/nightreign-default.me3 \
 		$(DESTDIR)/CHANGELOG.pdf \
 		$(license_files)
 
@@ -100,4 +108,8 @@ dist-linux: $(windows_binaries) $(DESTDIR)/me3 $(DESTDIR)/CHANGELOG.pdf
 		distribution/cross-platform/dist/me3.png \
 		distribution/cross-platform/dist/me3.ico
 
-	install -d "$(DESTDIR)/dist-linux/eldenring-mods" "$(DESTDIR)/dist-linux/nightreign-mods"
+	install -d "$(DESTDIR)/dist-linux/darksouls3-mods" \
+		"$(DESTDIR)/dist-linux/sekiro-mods" \
+		"$(DESTDIR)/dist-linux/eldenring-mods" \
+		"$(DESTDIR)/dist-linux/armoredcore6-mods" \
+		"$(DESTDIR)/dist-linux/nightreign-mods"

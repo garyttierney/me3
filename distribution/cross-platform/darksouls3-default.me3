@@ -1,0 +1,8 @@
+profileVersion = "v1"
+
+[[supports]]
+game = "darksouls3"
+
+[[package]]
+id = "default-mods"
+path = "darksouls3-mods"
