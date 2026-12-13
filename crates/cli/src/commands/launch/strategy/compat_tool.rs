@@ -1,4 +1,4 @@
-#![allow(unused)]
+#![cfg(target_os = "linux")]
 
 use std::{
     cmp::Reverse,
@@ -11,14 +11,17 @@ use std::{
 };
 
 use color_eyre::eyre::{bail, eyre, OptionExt};
+use me3_launcher_attach_protocol::AttachConfig;
+use me3_steam_tools::app_info::SteamLibraryExt;
 use normpath::PathExt;
 use serde::Deserialize;
 use steamlocate::{Library, SteamDir};
 use tracing::{debug, info};
 
-use crate::commands::launch::{
-    steam::{SteamInputConfig, SteamUserConfig, SteamUsers},
-    strategy::LaunchStrategy,
+use crate::{
+    commands::launch::{strategy::LaunchStrategy, GameExecutable},
+    config::Config,
+    Game,
 };
 
 pub fn active_mounts() -> std::io::Result<Vec<PathBuf>> {
@@ -75,6 +78,52 @@ impl CompatTools {
         }
     }
 
+    pub fn select_tool(&self, library: &Library, app_id: u32) -> color_eyre::Result<CompatTool> {
+        let compat_tool_mapping = self.steam.compat_tool_mapping()?;
+
+        let user_compat_tool_name = compat_tool_mapping
+            .get(&app_id)
+            .or_else(|| compat_tool_mapping.get(&0))
+            .and_then(|tool| tool.name.as_deref());
+
+        if let Some(compat_tool_name) = user_compat_tool_name {
+            return self.find(compat_tool_name).ok_or_else(|| {
+                eyre!("unable to find installation of Proton runtime {compat_tool_name}")
+            });
+        }
+
+        const RECOMMENDED_ON_STEAM_DECK: &[&str] = &[
+            "appinfo",
+            "common",
+            "steam_deck_compatibility",
+            "configuration",
+            "recommended_runtime",
+        ];
+
+        const RECOMMENDED_ON_STEAM_FRAME: &[&str] = &[
+            "appinfo",
+            "common",
+            "steam_frame_compatibility",
+            "configuration",
+            "recommended_runtime",
+        ];
+
+        let app_info = library.app_info(app_id)?;
+        let app_info = app_info.access()?;
+
+        app_info
+            .get_str(RECOMMENDED_ON_STEAM_DECK)
+            .and_then(|compat_tool_name| self.find(&compat_tool_name))
+            .or_else(|| {
+                app_info
+                    .get_str(RECOMMENDED_ON_STEAM_FRAME)
+                    .and_then(|compat_tool_name| self.find(&compat_tool_name))
+            })
+            .or_else(|| self.find("proton-stable"))
+            .or_else(|| self.find("proton_experimental"))
+            .ok_or_eyre("unable to determine Proton runtime to run game with")
+    }
+
     pub fn all(&self) -> impl Iterator<Item = CompatTool> {
         let mut tool_paths = vec![];
 
@@ -103,9 +152,11 @@ impl CompatTools {
         let (tool_app, tool_library) = self.steam.find_app(app_id).ok().flatten()?;
         let tool_dir = tool_library.resolve_app_dir(&tool_app);
 
+        let name = tool_app.name.clone()?;
+
         Some(CompatTool {
-            name: tool_app.name.clone().unwrap(),
-            display_name: tool_app.name.unwrap(),
+            name: name.clone(),
+            display_name: name,
             install_path: tool_dir.into(),
         })
     }
@@ -120,7 +171,7 @@ impl CompatTools {
             "proton_8" => 2348590,
             "proton_9" => 2805730,
             "proton_10" => 3658110,
-            "proton_11" => 4628710,
+            "proton_11" | "proton-stable" => 4628710,
             name => {
                 let tools = CompatTools::new(self.steam.clone());
                 let installations = tools.all();
@@ -154,6 +205,53 @@ pub struct CompatToolLaunchStrategy {
 }
 
 impl CompatToolLaunchStrategy {
+    pub fn create(
+        me3_config: &Config,
+        game: &Game,
+        exe: &GameExecutable,
+        attach_config: &AttachConfig,
+    ) -> color_eyre::Result<Self> {
+        let (steam, library, app_id, install_dir) = match exe {
+            GameExecutable::Steam {
+                steam,
+                library,
+                app_id,
+                install_dir,
+                ..
+            } => (steam.clone(), library.clone(), *app_id, install_dir.clone()),
+            GameExecutable::Custom(_) => {
+                let steam: SteamDir = me3_config.steam_dir()?;
+                let (app, library) = steam.find_app(game.app_id())?.ok_or_eyre(
+                "Steam was used to locate the game executable and no game installation was found",
+            )?;
+                let install_dir = library.resolve_app_dir(&app);
+
+                (steam, library, game.app_id(), install_dir)
+            }
+        };
+
+        let all_tools = CompatTools::new(steam.clone());
+        let launch_tool = all_tools.select_tool(&library, app_id)?;
+
+        info!(
+            tool = launch_tool.display_name,
+            path = ?launch_tool.install_path,
+            "selected compat tool",
+        );
+
+        let base_dirs = attach_config.base_dirs().collect();
+
+        Ok(Self {
+            library,
+            app_id,
+            install_dir,
+            steam,
+            all_tools,
+            launch_tool,
+            base_dirs,
+        })
+    }
+
     fn setup_steam_linux_runtime_env(
         command: &mut Command,
         steam: SteamDir,
@@ -265,7 +363,7 @@ impl LaunchStrategy for CompatToolLaunchStrategy {
             let tool_manifest = tool.manifest()?;
             let tool_command = match tool_manifest.version {
                 1 => tool_manifest.commandline.clone(),
-                2 | _ => tool_manifest.commandline.replace("%verb%", &launch_verb),
+                _ => tool_manifest.commandline.replace("%verb%", &launch_verb),
             };
 
             let Some(mut tool_args) = shlex::split(&tool_command) else {
@@ -398,6 +496,7 @@ struct CompatToolVdf {
 
 #[derive(Deserialize, Debug)]
 #[cfg_attr(test, derive(serde::Serialize))]
+#[allow(unused)]
 struct CompatToolInfo {
     install_path: PathBuf,
     display_name: String,
@@ -407,6 +506,7 @@ struct CompatToolInfo {
 
 #[derive(Deserialize, Debug)]
 #[cfg_attr(test, derive(serde::Serialize))]
+#[allow(unused)]
 pub struct CompatToolManifest {
     version: u32,
     commandline: String,

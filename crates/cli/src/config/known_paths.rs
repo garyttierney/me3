@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use color_eyre::Result;
 use directories::ProjectDirs;
 
 #[derive(Debug)]
@@ -45,7 +44,7 @@ const PROJECT_NAME: &str = "me3";
 impl Default for KnownDirs {
     fn default() -> Self {
         #[cfg(target_os = "windows")]
-        fn find_install_dir() -> Result<Box<Path>, color_eyre::Report> {
+        fn find_install_dir() -> color_eyre::Result<Box<Path>, color_eyre::Report> {
             use std::str::FromStr;
 
             use winreg::{enums::HKEY_CURRENT_USER, RegKey};

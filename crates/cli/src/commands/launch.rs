@@ -34,7 +34,10 @@ use steamlocate::{Library, SteamDir};
 use tracing::{debug, error, info};
 
 use crate::{
-    commands::{launch::strategy::LaunchStrategy, profile::ProfileOptions},
+    commands::{
+        launch::strategy::{create_launch_strategy, LaunchStrategy},
+        profile::ProfileOptions,
+    },
     config::Config,
     db::{profile::Profile, DbContext},
     Game,
@@ -334,71 +337,6 @@ impl LaunchArgs {
             property_overrides,
         })
     }
-}
-
-#[cfg(target_os = "linux")]
-fn create_launch_strategy(
-    me3_config: &Config,
-    game: &Game,
-    exe: &GameExecutable,
-    attach_config: &AttachConfig,
-) -> color_eyre::Result<impl LaunchStrategy> {
-    let (steam, library, app_id, install_dir) = match exe {
-        GameExecutable::Steam {
-            steam,
-            exe,
-            library,
-            app_id,
-            install_dir,
-        } => (steam.clone(), library.clone(), *app_id, install_dir.clone()),
-        GameExecutable::Custom(_) => {
-            let steam: SteamDir = me3_config.steam_dir()?;
-            let (app, library) = steam.find_app(game.app_id())?.ok_or_eyre(
-                "Steam was used to locate the game executable and no game installation was found",
-            )?;
-            let install_dir = library.resolve_app_dir(&app);
-
-            (steam, library, game.app_id(), install_dir)
-        }
-    };
-
-    let compat_tool_mapping = steam.compat_tool_mapping()?;
-    let compat_tools = strategy::compat_tool::CompatTools::new(steam.clone());
-
-    let app_compat_tool = compat_tool_mapping
-        .get(&app_id)
-        .or_else(|| compat_tool_mapping.get(&0));
-
-    let compat_tool_name = app_compat_tool
-        .and_then(|tool| tool.name.clone())
-        .or_else(|| game.0.verified_on_deck_runtime().map(|rt| rt.to_string()))
-        .ok_or_eyre("unable to determine Proton runtime to run game with")?;
-
-    let compat_tool = compat_tools.find(&compat_tool_name).ok_or_eyre(format!(
-        "unable to find installation of Proton runtime {compat_tool_name}"
-    ))?;
-
-    let base_dirs: Vec<PathBuf> = attach_config.base_dirs().collect();
-
-    Ok(strategy::compat_tool::CompatToolLaunchStrategy {
-        library: library.clone(),
-        app_id,
-        install_dir: install_dir.clone(),
-        steam: steam.clone(),
-        all_tools: compat_tools,
-        launch_tool: compat_tool,
-        base_dirs,
-    })
-}
-
-#[cfg(target_os = "windows")]
-fn create_launch_strategy(
-    _me3_config: &Config,
-    _game: &Game,
-    _exe: &GameExecutable,
-    _config: &AttachConfig,
-) -> color_eyre::Result<impl LaunchStrategy> {
-    Ok(strategy::direct::DirectLaunchStrategy)
 }
 
 pub enum GameExecutable {
