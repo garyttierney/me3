@@ -11,6 +11,7 @@ members = [
   "crates/mod-host-types",
   "crates/telemetry",
   "crates/binary-analysis",
+  "crates/steam-tools",
 ]
 resolver = "3"
 
@@ -54,6 +55,7 @@ me3-launcher-attach-protocol = { path = "crates/launcher-attach-protocol" }
 me3-mod-host-assets = { path = "crates/mod-host-assets" }
 me3-mod-host-types = { path = "crates/mod-host-types" }
 me3-mod-protocol = { path = "crates/mod-protocol" }
+me3-steam-tools = { path = "crates/steam-tools" }
 me3-telemetry = { package = "me3_telemetry", path = "crates/telemetry" }
 memchr = "2.8.2"
 normpath = "1"
@@ -62,6 +64,7 @@ rayon = "1"
 rdvec = "0.2.1"
 regex = "1"
 rkyv = { version = "0.8.18", features = ["indexmap-2"] }
+rustc-hash = "2.1.4"
 schemars = "1.2"
 sentry = { version = "0.49", default-features = false }
 serde = "1"
@@ -80,6 +83,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 windows = "0.62"
 windows-sys = "0.61.2"
 xxhash-rust = { version = "0.8", features = ["std", "xxh3"] }
+zerocopy = { version = "0.8", features = ["std", "derive"] }
 
 [profile.dev.package."*"]
 opt-level = 3

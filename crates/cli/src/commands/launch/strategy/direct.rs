@@ -1,9 +1,18 @@
+#![cfg(windows)]
+
 use std::process::Command;
 
 use crate::commands::launch::strategy::LaunchStrategy;
 
+#[allow(unused)]
 #[derive(Debug)]
 pub struct DirectLaunchStrategy;
+
+impl DirectLaunchStrategy {
+    pub fn create() -> color_eyre::Result<Self> {
+        Ok(Self)
+    }
+}
 
 impl LaunchStrategy for DirectLaunchStrategy {
     fn build_command(

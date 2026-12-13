@@ -35,20 +35,6 @@ pub enum Game {
 }
 
 impl Game {
-    /// The AppID of the Steam compatibility tool that was used to verify this game on Steam Deck.
-    pub const fn verified_on_deck_runtime(self) -> Option<&'static str> {
-        use Game::*;
-        // TODO: we need a better way to deal with this.
-        const PROTON_STABLE: &str = "proton_10";
-        match self {
-            DarkSouls3 => Some("proton_8"),
-            Sekiro => Some(PROTON_STABLE),
-            EldenRing => Some("proton_8"),
-            ArmoredCore6 => Some("proton_8"),
-            Nightreign => Some("proton_9"),
-        }
-    }
-
     /// The primary name of a game as a lowercase string.
     pub const fn name(self) -> &'static str {
         use Game::*;
@@ -97,16 +83,16 @@ impl Game {
         // DS1/DSR will need to resolve CSIDL_MYDOCUMENTS/FOLDERID_Documents instead.
         let base_dir = match self {
             DarkSouls3 | Sekiro | EldenRing | ArmoredCore6 | Nightreign => {
-                std::env::var_os("APPDATA").map(PathBuf::from)
+                PathBuf::from(std::env::var_os("APPDATA")?)
             }
         };
 
         Some(match self {
-            DarkSouls3 => base_dir?.join("DarkSoulsIII"),
-            Sekiro => base_dir?.join("Sekiro"),
-            EldenRing => base_dir?.join("EldenRing"),
-            ArmoredCore6 => base_dir?.join("ArmoredCore6"),
-            Nightreign => base_dir?.join("Nightreign"),
+            DarkSouls3 => base_dir.join("DarkSoulsIII"),
+            Sekiro => base_dir.join("Sekiro"),
+            EldenRing => base_dir.join("EldenRing"),
+            ArmoredCore6 => base_dir.join("ArmoredCore6"),
+            Nightreign => base_dir.join("Nightreign"),
         })
     }
 
