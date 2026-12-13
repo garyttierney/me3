@@ -60,6 +60,9 @@ semver = "1.0.26"
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+me3-steam-tools.workspace = true
+
 [target.'cfg(target_env = "musl")'.dependencies]
 tikv-jemallocator.workspace = true
 

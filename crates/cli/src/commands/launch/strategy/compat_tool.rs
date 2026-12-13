@@ -103,9 +103,11 @@ impl CompatTools {
         let (tool_app, tool_library) = self.steam.find_app(app_id).ok().flatten()?;
         let tool_dir = tool_library.resolve_app_dir(&tool_app);
 
+        let name = tool_app.name.clone()?;
+
         Some(CompatTool {
-            name: tool_app.name.clone().unwrap(),
-            display_name: tool_app.name.unwrap(),
+            name: name.clone(),
+            display_name: name,
             install_path: tool_dir.into(),
         })
     }
@@ -120,7 +122,7 @@ impl CompatTools {
             "proton_8" => 2348590,
             "proton_9" => 2805730,
             "proton_10" => 3658110,
-            "proton_11" => 4628710,
+            "proton_11" | "proton-stable" => 4628710,
             name => {
                 let tools = CompatTools::new(self.steam.clone());
                 let installations = tools.all();
@@ -264,7 +266,7 @@ impl LaunchStrategy for CompatToolLaunchStrategy {
             let tool_manifest = tool.manifest()?;
             let tool_command = match tool_manifest.version {
                 1 => tool_manifest.commandline.clone(),
-                2 | _ => tool_manifest.commandline.replace("%verb%", &launch_verb),
+                _ => tool_manifest.commandline.replace("%verb%", &launch_verb),
             };
 
             let Some(mut tool_args) = shlex::split(&tool_command) else {
