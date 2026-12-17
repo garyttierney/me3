@@ -7,12 +7,10 @@ repos:
     rev: 3.0.0
     hooks:
       - id: shellcheck
-  - repo: https://github.com/tcort/markdown-link-check
-    rev: v3.13.7
+  - repo: https://github.com/lycheeverse/lychee
+    rev: lychee-v0.24.2
     hooks:
-      - id: markdown-link-check
-        args: [-q]
-
+      - id: lychee
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.4.0
     hooks:
