@@ -14,11 +14,7 @@ The source of these problems is an anti-debug and tamper protection product now 
     - Crashing the game by corrupting the stack or control flow in a way that is difficult to debug
     - Repairing the function's code
 
-<!-- markdown-link-check-disable -->
-
 Running into these protections when reverse engineering the game or when modding it can be a serious hassle. In fact, Dark Souls III support in me3 was, for a long time, blocked by the need to hook a function whose code integrity is checked by Arxan. As such, a way to fully disable it and ensure that no Arxan logic is running would be highly desirable. This blog will cover my journey through reversing how Arxan inserts its code into executables, how it protects itself from tampering attempts and how its function encryption mechanism works, culminating in the release of [dearxan](https://crates.io/crates/dearxan), a Rust crate that is able to neuter it at runtime in all FROMSOFTWARE games.
-
-<!-- markdown-link-check-enable -->
 
 Since 0.8.0, **me^3^** now ships with `dearxan`, allowing you to use the `disable_arxan` flag in your mod profile or from the CLI.
 
