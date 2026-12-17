@@ -30,10 +30,7 @@ impl StringTable {
 
         let inner = String::from_utf8(buf).map_err(io::Error::other)?;
 
-        Ok(Self {
-            inner,
-            offsets,
-        })
+        Ok(Self { inner, offsets })
     }
 
     pub fn get(&self, index: usize) -> Option<&str> {
