@@ -2,6 +2,7 @@ use std::process::Command;
 
 use crate::commands::launch::strategy::LaunchStrategy;
 
+#[allow(unused)]
 #[derive(Debug)]
 pub struct DirectLaunchStrategy;
 

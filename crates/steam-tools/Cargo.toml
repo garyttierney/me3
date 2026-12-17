@@ -1,0 +1,18 @@
+[package]
+name = "me3-steam-tools"
+version = "0.13.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+description = "Tools for working with Steam games"
+publish = false
+
+[dependencies]
+rustc-hash.workspace = true
+steamlocate.workspace = true
+thiserror.workspace = true
+zerocopy.workspace = true
+
+[lints]
+workspace = true

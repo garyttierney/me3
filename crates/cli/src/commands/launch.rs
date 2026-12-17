@@ -343,13 +343,15 @@ fn create_launch_strategy(
     exe: &GameExecutable,
     attach_config: &AttachConfig,
 ) -> color_eyre::Result<impl LaunchStrategy> {
+    use me3_steam_tools::{app_info::SteamLibraryExt, is_on_steam_deck};
+
     let (steam, library, app_id, install_dir) = match exe {
         GameExecutable::Steam {
             steam,
-            exe,
             library,
             app_id,
             install_dir,
+            ..
         } => (steam.clone(), library.clone(), *app_id, install_dir.clone()),
         GameExecutable::Custom(_) => {
             let steam: SteamDir = me3_config.steam_dir()?;
@@ -369,22 +371,52 @@ fn create_launch_strategy(
         .get(&app_id)
         .or_else(|| compat_tool_mapping.get(&0));
 
-    let compat_tool_name = app_compat_tool
-        .and_then(|tool| tool.name.clone())
-        .or_else(|| game.0.verified_on_deck_runtime().map(|rt| rt.to_string()))
-        .ok_or_eyre("unable to determine Proton runtime to run game with")?;
+    let compat_tool_name = match app_compat_tool {
+        Some(tool) => {
+            // Select Proton version directly from config.vdf.
+            tool.name.clone()
+        }
+        None if is_on_steam_deck() => {
+            // Get the recommended Steam Deck runtime name.
+            let app_info = library.app_info(app_id)?;
+            let app_info = app_info.access()?;
 
-    let compat_tool = compat_tools.find(&compat_tool_name).ok_or_eyre(format!(
-        "unable to find installation of Proton runtime {compat_tool_name}"
-    ))?;
+            app_info
+                .get_str::<[&str]>(&[
+                    "appinfo",
+                    "common",
+                    "steam_deck_compatibility",
+                    "configuration",
+                    "recommended_runtime",
+                ])
+                .map(|cow| cow.into_owned())
+        }
+        None => {
+            // The global Steam default as of today (2026-12-17).
+            Some("proton_experimental".to_owned())
+        }
+    };
 
-    let base_dirs: Vec<PathBuf> = attach_config.base_dirs().collect();
+    let compat_tool_name =
+        compat_tool_name.ok_or_eyre("unable to determine Proton runtime to run game with")?;
+
+    let compat_tool = compat_tools
+        .find(&compat_tool_name)
+        .ok_or_else(|| eyre!("unable to find installation of Proton runtime {compat_tool_name}"))?;
+
+    info!(
+        tool = compat_tool.display_name,
+        path = ?compat_tool.install_path,
+        "selected compat tool",
+    );
+
+    let base_dirs = attach_config.base_dirs().collect();
 
     Ok(strategy::compat_tool::CompatToolLaunchStrategy {
-        library: library.clone(),
+        library,
         app_id,
-        install_dir: install_dir.clone(),
-        steam: steam.clone(),
+        install_dir,
+        steam,
         all_tools: compat_tools,
         launch_tool: compat_tool,
         base_dirs,

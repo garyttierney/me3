@@ -1787,6 +1787,7 @@ dependencies = [
  "me3-ipc",
  "me3-launcher-attach-protocol",
  "me3-mod-protocol",
+ "me3-steam-tools",
  "me3_telemetry",
  "normpath",
  "open",
@@ -1949,6 +1950,16 @@ dependencies = [
  "strum_macros",
  "thiserror 2.0.18",
  "toml 1.1.2+spec-1.1.0",
+]
+
+[[package]]
+name = "me3-steam-tools"
+version = "0.13.0"
+dependencies = [
+ "rustc-hash",
+ "steamlocate",
+ "thiserror 2.0.18",
+ "zerocopy",
 ]
 
 [[package]]
