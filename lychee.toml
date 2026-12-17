@@ -1,0 +1,7 @@
+exclude = [
+    "^https://about.signpath.io",
+    "^https://github.com",
+    "^https://www.nexusmods.com",
+]
+
+exclude_path = ["CHANGELOG.md", "releng/RELEASE_NOTES.md"]
