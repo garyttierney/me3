@@ -3,8 +3,9 @@
 use std::{fs::OpenOptions, io::stdout};
 
 use me3_env::TelemetryVars;
-use tracing::Level;
+use tracing::{level_filters::LevelFilter, Level};
 use tracing_error::ErrorLayer;
+use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::{
     fmt::{self, writer::BoxMakeWriter, MakeWriter},
     prelude::*,
@@ -32,11 +33,16 @@ pub fn with_root_span<T>(
             .and_then(|vars: TelemetryVars| vars.trace_id);
 
         let (transaction_is_root, transaction_context) = trace_id
-            .and_then(|v| sentry::parse_headers([("sentry-trace", v.as_str())]))
+            .and_then(|v| {
+                sentry::TracePropagationContext::try_from_headers([("sentry-trace", v.as_str())])
+                    .ok()
+            })
             .map(|trace| {
                 (
                     false,
-                    TransactionContext::continue_from_sentry_trace(name, op, &trace, None),
+                    TransactionContext::continue_from_trace_propagation_context(
+                        name, op, &trace, None,
+                    ),
                 )
             })
             .unwrap_or_else(|| (true, TransactionContext::new(name, op)));
@@ -148,10 +154,9 @@ pub fn trace_id() -> Option<String> {
         hub.configure_scope(|scope| {
             scope.get_span().map(|tx| {
                 let cx = tx.get_trace_context();
-                let trace =
-                    sentry::SentryTrace::new(cx.trace_id, cx.span_id, Some(tx.is_sampled()));
+                let trace = sentry::TracePropagationContext::new(cx.trace_id, cx.span_id);
 
-                trace.to_string()
+                trace.sentry_trace_header()
             })
         })
     }
@@ -228,17 +233,23 @@ pub fn install(config: TelemetryConfig) -> Telemetry {
             .with_filter(filter_layer)
     });
 
-    #[cfg(not(feature = "sentry"))]
-    let layer = tracing_subscriber::layer::Identity::new();
-
-    #[cfg(feature = "sentry")]
-    let layer = sentry::integrations::tracing::layer();
-
-    tracing_subscriber::registry()
+    let registry = tracing_subscriber::registry()
         .with(ErrorLayer::default())
         .with(file_layer)
-        .with(console_layer.boxed())
-        .with(layer)
+        .with(console_layer.boxed());
+
+    #[cfg(not(feature = "sentry"))]
+    registry.init();
+
+    #[cfg(feature = "sentry")]
+    registry
+        .with(sentry::integrations::tracing::SpanLayer::new().with_filter(LevelFilter::INFO))
+        .with(
+            sentry::integrations::tracing::BreadcrumbLayer::new().with_filter(filter_fn(
+                |metadata| matches!(*metadata.level(), Level::WARN | Level::INFO),
+            )),
+        )
+        .with(sentry::integrations::tracing::ErrorLayer::new().with_filter(LevelFilter::ERROR))
         .init();
 
     #[cfg(feature = "sentry")]
@@ -279,19 +290,20 @@ pub fn install(config: TelemetryConfig) -> Telemetry {
                 integrations.push(Arc::new(PanicIntegration::default()));
             }
 
-            sentry::init(sentry::ClientOptions {
-                release: Some(env!("CARGO_PKG_VERSION").into()),
-                debug: cfg!(debug_assertions),
-                traces_sample_rate: 1.0,
-                dsn: sentry_dsn,
-                environment: Some(environment.into()),
-                default_integrations: false,
-                in_app_include: vec!["me3"],
-                auto_session_tracking: false,
-                session_mode: sentry::SessionMode::Application,
-                integrations,
-                ..Default::default()
-            })
+            let mut client_options = sentry::ClientOptions::new()
+                .release(env!("CARGO_PKG_VERSION"))
+                .debug(cfg!(debug_assertions))
+                .traces_sample_rate(1.0)
+                .environment(environment)
+                .default_integrations(false)
+                .in_app_include(["me3"])
+                .auto_session_tracking(false)
+                .session_mode(sentry::SessionMode::Application)
+                .integrations(integrations);
+
+            client_options.dsn = sentry_dsn;
+
+            sentry::init(client_options)
         })
     };
 
