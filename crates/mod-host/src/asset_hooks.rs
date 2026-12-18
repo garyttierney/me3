@@ -446,7 +446,7 @@ fn hook_mount_ebl(attach_config: Arc<AttachConfig>, exe: Executable) -> Result<(
         normalized.extend(lines.flat_map(|line| line.chars().filter(is_base64char)));
 
         let der = BASE64_STANDARD.decode(&normalized)?;
-        let pub_key = pkcs1::RsaPublicKey::from_der(&der)?;
+        let pub_key = pkcs1::RsaPublicKeyRef::from_der(&der)?;
 
         let size = pub_key.modulus.len().try_into()?;
 
