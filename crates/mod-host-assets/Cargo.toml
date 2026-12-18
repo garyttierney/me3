@@ -27,7 +27,7 @@ xxhash-rust.workspace = true
 
 [dependencies.windows]
 features = ["Win32_Media", "Win32_System_Memory", "Win32_System_Kernel", "Win32_System_Threading"]
-version = "0.62"
+version = "0.101"
 
 [lints]
 workspace = true

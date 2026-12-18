@@ -43,7 +43,7 @@ toml.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-base64 = "0.22"
+base64 = "0.23"
 getrandom = { version = "0.4", features = ["std"] }
 windows = { workspace = true, features = [
     "Win32_Security",
