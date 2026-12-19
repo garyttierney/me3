@@ -16,7 +16,7 @@ sentry = ["me3-telemetry/sentry"]
 crate-type = ["cdylib"]
 
 [dependencies]
-base64 = "0.22.1"
+base64 = "0.23.1"
 closure-ffi = { version = "5.0", features = ["coverage", "std", "tuple_trait"] }
 color-eyre.workspace = true
 dearxan = "0.5.7"
@@ -39,7 +39,7 @@ me3-telemetry.workspace = true
 memchr.workspace = true
 miniz_oxide = { version = "0.9.0", features = ["std"] }
 pelite.workspace = true
-pkcs1 = { version = "0.7.5", features = ["std"] }
+pkcs1 = { version = "0.8.0", features = ["std"] }
 rayon.workspace = true
 rdvec.workspace = true
 regex.workspace = true
