@@ -708,12 +708,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cty"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b365fabc795046672053e29c954733ec3b05e4be654ab130fe8f1f94d7051f35"
-
-[[package]]
 name = "dataview"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1660,15 +1654,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libmimalloc-sys"
-version = "0.1.49-mimalloc-v3.4.1"
-source = "git+https://github.com/Dasaav-dsv/mimalloc_rust.git?tag=v0.1.49-mimalloc-v3.4.1#3a2bd7ca51d925c295c5a83c69e3f475ade94d7b"
-dependencies = [
- "cc",
- "cty",
-]
-
-[[package]]
 name = "libredox"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1851,7 +1836,6 @@ dependencies = [
  "from-singleton",
  "indexmap",
  "libloading",
- "libmimalloc-sys",
  "me3-binary-analysis",
  "me3-env",
  "me3-ipc",
@@ -1861,6 +1845,7 @@ dependencies = [
  "me3-mod-protocol",
  "me3_telemetry",
  "memchr",
+ "mimalloc-sys",
  "miniz_oxide 0.9.1",
  "pelite",
  "pkcs1",
@@ -1957,6 +1942,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "mimalloc-sys"
+version = "3.7.2"
+source = "git+https://github.com/microsoft/mimalloc.git?tag=v3.7.2#d152301e379fd5040408a9a1f60b4b0db9811ab4"
+dependencies = [
+ "cc",
+ "rustversion",
 ]
 
 [[package]]
