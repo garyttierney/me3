@@ -24,10 +24,6 @@ eyre = { workspace = true, default-features = false, features = ["track-caller"]
 from-singleton.workspace = true
 indexmap.workspace = true
 libloading = "0.9.1"
-libmimalloc-sys = { git = "https://github.com/Dasaav-dsv/mimalloc_rust.git", tag = "v0.1.49-mimalloc-v3.4.1", features = [
-    "extended",
-    "arena",
-] }
 me3-binary-analysis.workspace = true
 me3-env.workspace = true
 me3-ipc.workspace = true
@@ -37,6 +33,7 @@ me3-mod-host-types.workspace = true
 me3-mod-protocol.workspace = true
 me3-telemetry.workspace = true
 memchr.workspace = true
+mimalloc-sys = { git = "https://github.com/microsoft/mimalloc.git", tag = "v3.7.2" }
 miniz_oxide = { version = "0.9.0", features = ["std"] }
 pelite.workspace = true
 pkcs1 = { version = "0.8.0", features = ["std"] }
