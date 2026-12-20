@@ -98,7 +98,7 @@ jobs:
 
       - name: Build binaries
         run: |
-          make -j4 out/me3.exe out/me3-launcher.exe out/me3_mod_host.dll out/me3
+          make out/me3.exe out/me3-launcher.exe out/me3_mod_host.dll out/me3
         env:
           PROFILE: prod
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
