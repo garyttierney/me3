@@ -7,7 +7,8 @@ SHELL := /bin/bash
 CARGO_HOME ?= ${HOME}/.cargo
 RUSTUP_HOME ?= ${HOME}/.rustup
 
-CARGOFLAGS ?= --features=sentry --release
+PROFILE ?= release
+CARGOFLAGS ?= --features=sentry --profile $(PROFILE)
 DESTDIR ?= out
 SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct)
 COMMIT ?= $(shell git rev-parse --verify HEAD)

@@ -85,5 +85,14 @@ xxhash-rust = { version = "0.8", features = ["std", "xxh3"] }
 opt-level = 3
 
 [profile.release]
-debug = 2
+debug = "full"
+strip = "none"
+
+[profile.prod]
+inherits = "release"
+opt-level = "z"
+codegen-units = 1
+lto = true
+incremental = false
+debug = "full"
 strip = "none"
