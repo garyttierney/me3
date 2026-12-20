@@ -1,8 +1,8 @@
 profileVersion = "v1"
 
 [[supports]]
-game = "eldenring"
+game = "__GAME__"
 
 [[package]]
 id = "default-mods"
-path = "eldenring-mods"
+path = "__GAME__-mods"
