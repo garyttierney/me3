@@ -209,10 +209,11 @@ impl CompatToolLaunchStrategy {
         command.env("STEAM_COMPAT_DATA_PATH", prefix_path);
         command.env("STEAM_COMPAT_APP_ID", app_id.to_string());
 
-        let mut ld_preload = steam
-            .path()
-            .join("ubuntu12_64/gameoverlayrenderer.so")
-            .into_os_string();
+        let mut ld_preload = match steam.path().join("steamrt64/gameoverlayrenderer.so") {
+            ld_preload if ld_preload.exists() => ld_preload,
+            _ => steam.path().join("ubuntu12_64/gameoverlayrenderer.so"),
+        }
+        .into_os_string();
 
         if let Some(existing_ld_preload) = std::env::var_os("LD_PRELOAD") {
             debug!(?existing_ld_preload, "LD_PRELOAD is already set");
