@@ -1947,7 +1947,7 @@ dependencies = [
 [[package]]
 name = "mimalloc-sys"
 version = "3.7.2"
-source = "git+https://github.com/microsoft/mimalloc.git?tag=v3.7.2#d152301e379fd5040408a9a1f60b4b0db9811ab4"
+source = "git+https://github.com/microsoft/mimalloc?rev=d152301e379fd5040408a9a1f60b4b0db9811ab4#d152301e379fd5040408a9a1f60b4b0db9811ab4"
 dependencies = [
  "cc",
  "rustversion",
@@ -2751,7 +2751,7 @@ dependencies = [
 [[package]]
 name = "retour"
 version = "0.4.0-alpha.4"
-source = "git+https://github.com/Hpmason/retour-rs#94be4740ec0c624f61a074f439e6351fefc0e697"
+source = "git+https://github.com/Hpmason/retour-rs?rev=94be4740ec0c624f61a074f439e6351fefc0e697#94be4740ec0c624f61a074f439e6351fefc0e697"
 dependencies = [
  "cfg-if",
  "generic-array",

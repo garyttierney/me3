@@ -156,7 +156,7 @@ jobs:
         run: |
             make out/vendor.tar.zstd
 
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         id: attestation
         with:
           subject-path: |
@@ -167,7 +167,7 @@ jobs:
             out/vendor.tar.zstd
 
       - name: Delete old release drafts
-        uses: hugo19941994/delete-draft-releases@v3.0.0
+        uses: hugo19941994/delete-draft-releases@3f19a25abf2ce87850c2268938f98f14e4d3d1f1 # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.PUSH_TOKEN }}
         with:
