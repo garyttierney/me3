@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 <!-- ignore lint rules that are often triggered by content generated from commits / git-cliff -->
 <!-- markdownlint-disable line-length no-bare-urls ul-style emphasis-style -->
-## me3 - [v0.13.0](https://github.com/garyttierney/me3/releases/v0.13.0) - 2026-08-11
+## me3 - [v0.14.0](https://github.com/garyttierney/me3/releases/v0.14.0) - 2026-12-22
 
 ### 🚀 Features
 
@@ -40,6 +40,10 @@ All notable changes to this project will be documented in this file.
 
   > Fixes #763
 
+- [8341608](https://github.com/garyttierney/me3/commit/83416081a522b3728ce0dd7211c09eb48c780cec) Allow specifying savefile extensions to override in [#916](https://github.com/garyttierney/me3/pull/916)
+
+
+
 - [5bc7c66](https://github.com/garyttierney/me3/commit/5bc7c66adb4ef0ddc85286143401d3648652caa3) Forward extra arguments to game process in [#836](https://github.com/garyttierney/me3/pull/836)
 
 
@@ -65,11 +69,39 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
+- [9e2af51](https://github.com/garyttierney/me3/commit/9e2af51b73095e0cc99f40ecde0417a31585afec)  *(cli)* Use recommended Steam Deck and Steam global default Proton in [#918](https://github.com/garyttierney/me3/pull/918)
+
+
+
+- [1d2fd6e](https://github.com/garyttierney/me3/commit/1d2fd6ef8cb4f170fc72337bc4bae2f6f711d64d)  *(cli)* Fix build directory detection on Linux in [#911](https://github.com/garyttierney/me3/pull/911)
+
+
+
+- [bd0c5e0](https://github.com/garyttierney/me3/commit/bd0c5e04d814b884ffb85f81066b21d3b1994fe3)  *(cli)* Fix deadlock on early ctrl+c
+
+
+  > If CTRL+C is sent before the launcher process has opened the monitor, the cli would get stuck on opening it.
+
+
 - [e4be580](https://github.com/garyttierney/me3/commit/e4be58046da70d2119ad8eb9c32265330e54fdef)  *(cli)* Use normalize_virtually for pipe path on windows in [#761](https://github.com/garyttierney/me3/pull/761)
 
 
   > Fixes reaching an unimplemented function in Wine when running the
   > Windows binary of me3-cli under WINE.
+
+
+- [5f4fa47](https://github.com/garyttierney/me3/commit/5f4fa47fad537b915fa9dbc01a9fb91b8a081bb5)  *(deps)* Bump dearxan to 0.5.7 in [#891](https://github.com/garyttierney/me3/pull/891)
+
+
+  > Fixes local mutex bug as well as the inability to use dearxan with a
+  > debugger that hooks the entry point with a software breakpoint
+
+
+- [4c1dce7](https://github.com/garyttierney/me3/commit/4c1dce7b3b1f909b1369f01b96a115239677fd39)  *(deps)* Bump dearxan to 0.5.5 in [#867](https://github.com/garyttierney/me3/pull/867)
+
+
+  > Update to the latest dearxan which correctly handles the encrypted Arxan
+  > stubs present in Elden Ring and Nightreign.
 
 
 - [4365f37](https://github.com/garyttierney/me3/commit/4365f372e272e8b41a31af63bb47c57457abb144)  *(deps)* Don't eliminate debug tracing events
@@ -121,6 +153,20 @@ All notable changes to this project will be documented in this file.
   > 
   > ---------
 
+- [e58eaf4](https://github.com/garyttierney/me3/commit/e58eaf4430d2587966f8b85ecec41e247ca8f181)  *(launcher)* Do not set LD_PRELOAD if it already contains gameoverlayrenderer.so in [#915](https://github.com/garyttierney/me3/pull/915)
+
+
+
+- [d66218e](https://github.com/garyttierney/me3/commit/d66218e430e393cb3273586cb46ff4bc892ad8e7)  *(launcher)* Don't hang if game closes before attach
+
+
+
+- [73a2cd0](https://github.com/garyttierney/me3/commit/73a2cd082a30095876fe51bfd204223cacad7dac)  *(launcher)* Force game process to use utf-8 host encoding under Wine in [#885](https://github.com/garyttierney/me3/pull/885)
+
+
+  > This fixes non-ANSI package paths being unable to be loaded.
+
+
 - [266adf1](https://github.com/garyttierney/me3/commit/266adf1207e55be117db091d0fdf6601fdf56c1b)  *(linux)* Create BHD stub in tmpdir, not cache dir in [#831](https://github.com/garyttierney/me3/pull/831)
 
 
@@ -141,6 +187,24 @@ All notable changes to this project will be documented in this file.
   > In `compat_tool.rs`, `setup_steam_linux_runtime_env` builds `LD_PRELOAD`
   > with `gameoverlayrenderer.so` but never sets it on the command, restore it
   > to fix Steam Input compatibility and the Steam overlay.
+
+
+- [9b1e080](https://github.com/garyttierney/me3/commit/9b1e080bcf691608021e7bd8a4447198a2dcb94c) Correctly pass STEAM_COMPAT_LIBRARY_PATHS in [#887](https://github.com/garyttierney/me3/pull/887)
+
+
+  > Proton expects a path to `steamapps`, not the parent folder.
+
+
+- [ccd7136](https://github.com/garyttierney/me3/commit/ccd7136c7eb04fbe589a3a77e9a8d23d20d1aef3) Cli and launcher deadlocks in [#886](https://github.com/garyttierney/me3/pull/886)
+
+
+  > - In me3-launcher, don't wait on the attach request completing if the
+  > game process has already closed.
+
+  > - In me3-cli, don't wait on opening the monitor pipe if we already
+  > received CTRL+C. This was a problem on Linux, as the signal will also be
+  > sent to the child SLR/Proton process. Hence me3-launcher never has the
+  > chance to create the named pipe, and the cli would wait forever.
 
 
 - [2cd22c0](https://github.com/garyttierney/me3/commit/2cd22c0503ae9afd3b57b406599b1a0d586cce11) Quote full path to me3 (it may contain spaces) in [#860](https://github.com/garyttierney/me3/pull/860)
@@ -178,6 +242,18 @@ All notable changes to this project will be documented in this file.
   > and hook point) for ER is just under 5ms on my machine.
 
   > Tested successfully on all supported games.
+
+
+- [fe026e8](https://github.com/garyttierney/me3/commit/fe026e8e605fbfefbae2581c4fa09815d321a3f6)  *(ipc)* IPC buffer rework in [#910](https://github.com/garyttierney/me3/pull/910)
+
+
+
+- [5bbe660](https://github.com/garyttierney/me3/commit/5bbe660dae54b3352132292693a233a3d2a64108)  *(ipc)* Use CreateFileMapping under wine
+
+
+
+- [3fe9ee8](https://github.com/garyttierney/me3/commit/3fe9ee8482ad53aace71fddf6da55379e2057913)  *(ipc)* Get rid of OS signaling primitives in channel signals
+
 
 
 - [895f4ba](https://github.com/garyttierney/me3/commit/895f4ba34df2b35338800d26976971689f07eed8) Don't pin AwaitedRequest in [#825](https://github.com/garyttierney/me3/pull/825)
@@ -2975,7 +3051,7 @@ All notable changes to this project will be documented in this file.
 - [c4e6ef5](https://github.com/garyttierney/me3/commit/c4e6ef502776db75d89dbfef6c585b658a28caf4) Initial commit
 
 
-[0.13.0]: https://github.com/garyttierney/me3/compare/v0.11.0..v0.13.0
+[0.14.0]: https://github.com/garyttierney/me3/compare/v0.11.0..v0.14.0
 [0.11.0]: https://github.com/garyttierney/me3/compare/v0.9.0..v0.11.0
 [0.9.0]: https://github.com/garyttierney/me3/compare/v0.8.1..v0.9.0
 [0.8.1]: https://github.com/garyttierney/me3/compare/v0.7.0..v0.8.1
