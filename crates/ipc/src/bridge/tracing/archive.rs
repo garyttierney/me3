@@ -43,25 +43,25 @@ pub struct FieldSet<'a> {
 
 #[derive(Clone, Debug, Archive, Serialize)]
 pub struct ValueSet<'a> {
-    pub fields: FieldSet<'a>,
     values: InlineRef<'a, [(Field, String)]>,
+    pub callsite_id: CallsiteId,
 }
 
 #[derive(Clone, Copy, Debug, Archive, Serialize)]
 pub struct Field {
-    pub index: u32,
+    index: u32,
     pub callsite_id: CallsiteId,
 }
 
 #[derive(Debug, Archive, Serialize)]
 #[repr(transparent)]
-pub struct InlineRef<'a, T: ?Sized + 'a>(#[rkyv(with = InlineAsBox)] &'a T);
+struct InlineRef<'a, T: ?Sized + 'a>(#[rkyv(with = InlineAsBox)] &'a T);
 
-pub type InlineStr<'a> = InlineRef<'a, str>;
+type InlineStr<'a> = InlineRef<'a, str>;
 
 #[derive(Clone, Copy, Debug, Archive, Serialize)]
 #[repr(transparent)]
-pub struct InlineOptionStr<'a>(#[rkyv(with = MapNiche<InlineAsBox>)] Option<&'a str>);
+struct InlineOptionStr<'a>(#[rkyv(with = MapNiche<InlineAsBox>)] Option<&'a str>);
 
 #[derive(Clone, Copy, Debug, Archive, Serialize)]
 #[rkyv(derive(Clone, Copy))]
@@ -88,24 +88,28 @@ pub enum Parent {
 }
 
 #[derive(Debug)]
-pub struct ValueSetVisitor<'a, F> {
+pub struct ValueSetVisitor<'a, R> {
     buf: Vec<(Field, String)>,
     callsite: Option<&'a Metadata<'a>>,
-    f: F,
+    resolver: R,
 }
 
-impl<T: ?Sized> Clone for InlineRef<'_, T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
+pub trait CallsiteResolver {
+    fn resolve_callsite(
+        &mut self,
+        callsite: tracing::callsite::Identifier,
+    ) -> Option<&'static Metadata<'static>>;
 
-impl<T: ?Sized> Copy for InlineRef<'_, T> {}
+    fn register_callsite(
+        &mut self,
+        metadata: &'static tracing::Metadata<'static>,
+    ) -> &'static Metadata<'static>;
+}
 
 impl<'a> Metadata<'a> {
     pub fn from_tracing(
         metadata: &'a tracing::Metadata<'a>,
-        field_names: &'a [InlineStr<'a>],
+        field_names: &'a [&'a str],
         callsite_id: CallsiteId,
     ) -> Self {
         let kind = match (metadata.is_event(), metadata.is_span()) {
@@ -114,10 +118,9 @@ impl<'a> Metadata<'a> {
             _ => unreachable!(),
         };
 
-        let fields = FieldSet {
-            names: InlineRef(field_names),
-            callsite_id,
-        };
+        // SAFETY: transmute to transparent wrapper.
+        let names = unsafe { InlineRef(field_names.align_to::<InlineStr>().1) };
+        let fields = FieldSet { names, callsite_id };
 
         Self {
             name: InlineRef(metadata.name()),
@@ -131,11 +134,11 @@ impl<'a> Metadata<'a> {
         }
     }
 
-    pub fn field_names(metadata: &'a tracing::Metadata<'a>) -> Box<[InlineStr<'a>]> {
+    pub fn field_names(metadata: &'a tracing::Metadata<'a>) -> Box<[&'a str]> {
         metadata
             .fields()
             .iter()
-            .map(|field| InlineRef(field.name()))
+            .map(|field| field.name())
             .collect::<Vec<_>>()
             .into_boxed_slice()
     }
@@ -187,6 +190,10 @@ impl ArchivedMetadata<'_> {
     pub fn callsite_id(&self) -> CallsiteId {
         self.fields.callsite_id.to_native()
     }
+
+    pub fn name(&self) -> &str {
+        &self.name.0
+    }
 }
 
 impl ArchivedAttributes<'_> {
@@ -212,15 +219,12 @@ impl ArchivedValueSet<'_> {
     }
 }
 
-impl<'a, F> ValueSetVisitor<'a, F>
-where
-    F: FnMut(tracing::callsite::Identifier) -> Option<&'a Metadata<'a>>,
-{
-    pub fn new(f: F) -> Self {
+impl<'a, R: CallsiteResolver> ValueSetVisitor<'a, R> {
+    pub fn new(resolver: R) -> Self {
         Self {
             buf: vec![],
             callsite: None,
-            f,
+            resolver,
         }
     }
 
@@ -228,7 +232,7 @@ where
         &'a mut self,
         attributes: &tracing::span::Attributes<'_>,
     ) -> Option<Attributes<'a>> {
-        let callsite = (self.f)(attributes.metadata().callsite())?;
+        let callsite = self.resolver.register_callsite(attributes.metadata());
 
         let values = self.record_fields(attributes, Some(callsite))?;
         let parent = Parent::of_attributes(attributes);
@@ -241,7 +245,7 @@ where
     }
 
     pub fn record_event(&'a mut self, event: &tracing::Event<'_>) -> Option<Event<'a>> {
-        let callsite = (self.f)(event.metadata().callsite())?;
+        let callsite = self.resolver.register_callsite(event.metadata());
 
         let values = self.record_fields(event, Some(callsite))?;
         let parent = Parent::of_event(event);
@@ -264,20 +268,17 @@ where
         fields.record(self);
 
         Some(ValueSet {
-            fields: self.callsite?.fields.clone(),
             values: InlineRef(&self.buf),
+            callsite_id: self.callsite?.callsite_id(),
         })
     }
 }
 
-impl<'a, F> Visit for ValueSetVisitor<'a, F>
-where
-    F: FnMut(tracing::callsite::Identifier) -> Option<&'a Metadata<'a>>,
-{
+impl<'a, R: CallsiteResolver> Visit for ValueSetVisitor<'a, R> {
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn core::fmt::Debug) {
         let callsite_id = match &mut self.callsite {
             Some(callsite) => callsite.callsite_id(),
-            none if let Some(callsite) = (self.f)(field.callsite()) => {
+            none if let Some(callsite) = self.resolver.resolve_callsite(field.callsite()) => {
                 none.insert(callsite).callsite_id()
             }
             _ => return,
@@ -301,6 +302,33 @@ impl ArchivedInlineRef<'_, str> {
 impl ArchivedInlineOptionStr<'_> {
     fn leak(&self) -> Option<&'static str> {
         self.0.as_deref().map(|s| Box::leak(s.into()) as &str)
+    }
+}
+
+impl Parent {
+    fn of_attributes(attrs: &tracing::span::Attributes<'_>) -> Self {
+        Self::from_parts(attrs.is_root(), attrs.is_contextual(), attrs.parent())
+    }
+
+    fn of_event(event: &tracing::Event<'_>) -> Self {
+        Self::from_parts(event.is_root(), event.is_contextual(), event.parent())
+    }
+
+    fn from_parts(
+        is_root: bool,
+        is_contextual: bool,
+        explicit: Option<&tracing::span::Id>,
+    ) -> Self {
+        if !is_root
+            && is_contextual
+            && let Some(parent) = tracing::span::Span::current().id()
+        {
+            Parent::Explicit(parent.into_non_zero_u64())
+        } else if !is_root && let Some(parent) = explicit {
+            Parent::Explicit(parent.into_non_zero_u64())
+        } else {
+            Parent::Root
+        }
     }
 }
 
@@ -337,29 +365,10 @@ impl From<ArchivedKind> for tracing::metadata::Kind {
     }
 }
 
-impl Parent {
-    fn of_attributes(attrs: &tracing::span::Attributes<'_>) -> Self {
-        Self::from_parts(attrs.is_root(), attrs.is_contextual(), attrs.parent())
-    }
-
-    fn of_event(event: &tracing::Event<'_>) -> Self {
-        Self::from_parts(event.is_root(), event.is_contextual(), event.parent())
-    }
-
-    fn from_parts(
-        is_root: bool,
-        is_contextual: bool,
-        explicit: Option<&tracing::span::Id>,
-    ) -> Self {
-        if !is_root
-            && is_contextual
-            && let Some(parent) = tracing::span::Span::current().id()
-        {
-            Parent::Explicit(parent.into_non_zero_u64())
-        } else if !is_root && let Some(parent) = explicit {
-            Parent::Explicit(parent.into_non_zero_u64())
-        } else {
-            Parent::Root
-        }
+impl<T: ?Sized> Clone for InlineRef<'_, T> {
+    fn clone(&self) -> Self {
+        *self
     }
 }
+
+impl<T: ?Sized> Copy for InlineRef<'_, T> {}

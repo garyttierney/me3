@@ -7,12 +7,15 @@ use std::{
 use rkyv::{with::Inline, Archive, Serialize};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use tracing::{
-    callsite, dispatcher, level_filters::LevelFilter, span, subscriber::Interest, Event, Metadata,
-    Subscriber,
+    callsite, dispatcher, level_filters::LevelFilter, span, subscriber::Interest, trace, warn,
+    Event, Metadata, Subscriber,
 };
 
 use crate::{
-    bridge::{tracing::archive::ValueSetVisitor, BridgeToParent},
+    bridge::{
+        tracing::archive::{CallsiteResolver, ValueSetVisitor},
+        BridgeToParent,
+    },
     message::MsgToParent,
 };
 
@@ -91,16 +94,24 @@ impl Forwarder {
         raw_id: &<archive::SpanId as Archive>::Archived,
         f: impl FnOnce(span::Id) -> T,
     ) -> Option<T> {
-        let span = self.span_id_map.get(&raw_id.to_native())?;
-        Some(f(span.clone()))
+        if let Some(span) = self.span_id_map.get(&raw_id.to_native()) {
+            Some(f(span.clone()))
+        } else {
+            warn!(id = raw_id.to_native(), "span does not exist");
+            None
+        }
     }
 
     fn insert_id(&mut self, raw_id: &<archive::SpanId as Archive>::Archived, id: span::Id) {
-        self.span_id_map.insert(raw_id.to_native(), id);
+        if self.span_id_map.insert(raw_id.to_native(), id).is_some() {
+            warn!(id = raw_id.to_native(), "span id collision");
+        };
     }
 
     fn remove_id(&mut self, raw_id: &<archive::SpanId as Archive>::Archived) {
-        self.span_id_map.remove(&raw_id.to_native());
+        if self.span_id_map.remove(&raw_id.to_native()).is_none() {
+            warn!(id = raw_id.to_native(), "span does not exist");
+        };
     }
 
     fn register_callsite(
@@ -110,12 +121,22 @@ impl Forwarder {
     ) {
         let callsite_id = metadata.callsite_id() as usize;
 
+        trace!(
+            id = callsite_id,
+            name = metadata.name(),
+            "registering callsite",
+        );
+
         if self.metadata.len() <= callsite_id {
             self.metadata.resize(callsite_id + 1, None);
         }
 
         let metadata = metadata.leak();
         dispatcher.register_callsite(metadata);
+
+        if self.metadata[callsite_id].is_some() {
+            warn!(id = callsite_id, "callsite id collision");
+        }
 
         self.metadata[callsite_id] = Some(metadata);
     }
@@ -196,10 +217,12 @@ impl Forwarder {
         values: &archive::ArchivedValueSet<'_>,
         f: impl FnOnce(&mut Self, &'static tracing::Metadata<'static>, &tracing::field::ValueSet<'_>),
     ) {
-        let Some(&Some(metadata)) = self
-            .metadata
-            .get(values.fields.callsite_id.to_native() as usize)
+        let Some(&Some(metadata)) = self.metadata.get(values.callsite_id.to_native() as usize)
         else {
+            warn!(
+                id = values.callsite_id.to_native(),
+                "callsite does not exist",
+            );
             return;
         };
 
@@ -228,7 +251,10 @@ impl BridgeToParent {
         let _ = self.send(MsgToParent::Subscriber(msg));
     }
 
-    fn get_callsite<'a>(&'a self, id: callsite::Identifier) -> Option<&'a archive::Metadata<'a>> {
+    fn get_callsite(
+        &self,
+        id: callsite::Identifier,
+    ) -> Option<&'static archive::Metadata<'static>> {
         let callsites = match CALLSITES.read() {
             Ok(callsites) => callsites,
             Err(poisoned) => poisoned.into_inner(),
@@ -236,10 +262,10 @@ impl BridgeToParent {
         callsites.get(&id).cloned()
     }
 
-    fn get_or_register_callsite<'a>(
-        &'a self,
+    fn get_or_register_callsite(
+        &self,
         metadata: &'static Metadata<'static>,
-    ) -> &'a archive::Metadata<'a> {
+    ) -> &'static archive::Metadata<'static> {
         if let Some(metadata) = self.get_callsite(metadata.callsite()) {
             return metadata;
         }
@@ -259,6 +285,8 @@ impl BridgeToParent {
             callsite_id,
         ));
 
+        self.send_to_subscriber(SubscriberMsg::RegisterCallsite(&metadata));
+
         callsites.entry(id).or_insert(Box::leak(metadata))
     }
 
@@ -268,11 +296,26 @@ impl BridgeToParent {
     }
 }
 
+impl CallsiteResolver for &BridgeToParent {
+    fn register_callsite(
+        &mut self,
+        metadata: &'static tracing::Metadata<'static>,
+    ) -> &'static archive::Metadata<'static> {
+        self.get_or_register_callsite(metadata)
+    }
+
+    fn resolve_callsite(
+        &mut self,
+        id: tracing::callsite::Identifier,
+    ) -> Option<&'static archive::Metadata<'static>> {
+        self.get_callsite(id)
+    }
+}
+
 impl Subscriber for BridgeToParent {
     fn register_callsite(&self, metadata: &'static Metadata<'static>) -> Interest {
-        self.send_to_subscriber(SubscriberMsg::RegisterCallsite(
-            self.get_or_register_callsite(metadata),
-        ));
+        // Sends SubscriberMsg::RegisterCallsite if it's not already registered.
+        self.get_or_register_callsite(metadata);
 
         if self.enabled(metadata) {
             Interest::always()
@@ -290,7 +333,7 @@ impl Subscriber for BridgeToParent {
     }
 
     fn new_span(&self, attributes: &span::Attributes<'_>) -> span::Id {
-        let mut visitor = ValueSetVisitor::new(|id| self.get_callsite(id));
+        let mut visitor = ValueSetVisitor::new(self);
 
         let attributes = visitor
             .record_attributes(attributes)
@@ -307,10 +350,10 @@ impl Subscriber for BridgeToParent {
     }
 
     fn record(&self, span: &span::Id, values: &span::Record<'_>) {
-        let mut visitor = ValueSetVisitor::new(|id| self.get_callsite(id));
+        let mut visitor = ValueSetVisitor::new(self);
 
         let values = visitor.record_fields(values, None);
-        debug_assert_matches!(values, Some(_));
+        debug_assert_matches!(values, Some(_), "failed to record field values");
 
         if let Some(values) = values {
             self.send_to_subscriber(SubscriberMsg::Record {
@@ -332,10 +375,10 @@ impl Subscriber for BridgeToParent {
     }
 
     fn event(&self, event: &Event<'_>) {
-        let mut visitor = ValueSetVisitor::new(|id| self.get_callsite(id));
+        let mut visitor = ValueSetVisitor::new(self);
 
         let event = visitor.record_event(event);
-        debug_assert_matches!(event, Some(_));
+        debug_assert_matches!(event, Some(_), "failed to record event");
 
         if let Some(event) = event {
             self.send_to_subscriber(SubscriberMsg::Event(event));
