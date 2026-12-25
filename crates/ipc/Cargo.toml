@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+bumpalo.workspace = true
 me3-env.workspace = true
 me3-launcher-attach-protocol.workspace = true
 rkyv.workspace = true

@@ -197,8 +197,11 @@ impl ArchivedMetadata<'_> {
 }
 
 impl ArchivedAttributes<'_> {
-    pub fn field_values(&self) -> Vec<(usize, &str)> {
-        self.values.field_values()
+    pub fn field_values<'a>(
+        &self,
+        bump: &'a bumpalo::Bump,
+    ) -> bumpalo::collections::Vec<'a, (usize, &str)> {
+        self.values.field_values(bump)
     }
 
     pub fn parent(&self) -> Option<SpanId> {
@@ -210,12 +213,17 @@ impl ArchivedAttributes<'_> {
 }
 
 impl ArchivedValueSet<'_> {
-    pub fn field_values(&self) -> Vec<(usize, &str)> {
-        self.values
-            .0
-            .iter()
-            .map(|value| (value.0.index.to_native() as usize, value.1.as_str()))
-            .collect()
+    pub fn field_values<'a>(
+        &self,
+        bump: &'a bumpalo::Bump,
+    ) -> bumpalo::collections::Vec<'a, (usize, &str)> {
+        bumpalo::collections::Vec::from_iter_in(
+            self.values
+                .0
+                .iter()
+                .map(|value| (value.0.index.to_native() as usize, value.1.as_str())),
+            bump,
+        )
     }
 }
 

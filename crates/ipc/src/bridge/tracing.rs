@@ -25,6 +25,7 @@ mod archive;
 pub struct Forwarder {
     span_id_map: FxHashMap<NonZeroU64, span::Id>,
     metadata: Vec<Option<&'static tracing::Metadata<'static>>>,
+    bump: bumpalo::Bump,
 }
 
 #[derive(Clone, Debug, Archive, Serialize)]
@@ -147,15 +148,18 @@ impl Forwarder {
         attributes: &archive::ArchivedAttributes<'_>,
         dispatcher: &tracing::Dispatch,
     ) {
-        self.with_attributes(attributes, |forwarder, metadata, values, parent| {
+        let id = self.with_attributes(attributes, |_, metadata, values, parent| {
             let attributes = match parent {
                 Some(parent) => tracing::span::Attributes::child_of(parent, metadata, values),
                 None => tracing::span::Attributes::new_root(metadata, values),
             };
 
-            let id = dispatcher.new_span(&attributes);
-            forwarder.insert_id(raw_id, id);
+            dispatcher.new_span(&attributes)
         });
+
+        if let Some(id) = id {
+            self.insert_id(raw_id, id);
+        }
     }
 
     fn record(
@@ -192,44 +196,47 @@ impl Forwarder {
         });
     }
 
-    fn with_attributes(
+    fn with_attributes<T>(
         &mut self,
         attributes: &archive::ArchivedAttributes<'_>,
         f: impl FnOnce(
-            &mut Self,
+            &Self,
             &'static tracing::Metadata<'static>,
             &tracing::field::ValueSet<'_>,
             Option<span::Id>,
-        ),
-    ) {
+        ) -> T,
+    ) -> Option<T> {
         self.with_values(&attributes.values, |forwarder, metadata, values| {
             let parent = attributes
                 .parent()
                 .and_then(|id| forwarder.span_id_map.get(&id))
                 .cloned();
 
-            f(forwarder, metadata, values, parent);
-        });
+            f(forwarder, metadata, values, parent)
+        })
     }
 
-    fn with_values(
+    fn with_values<T>(
         &mut self,
         values: &archive::ArchivedValueSet<'_>,
-        f: impl FnOnce(&mut Self, &'static tracing::Metadata<'static>, &tracing::field::ValueSet<'_>),
-    ) {
+        f: impl FnOnce(&Self, &'static tracing::Metadata<'static>, &tracing::field::ValueSet<'_>) -> T,
+    ) -> Option<T> {
         let Some(&Some(metadata)) = self.metadata.get(values.callsite_id.to_native() as usize)
         else {
             warn!(
                 id = values.callsite_id.to_native(),
                 "callsite does not exist",
             );
-            return;
+            return None;
         };
 
         let fields = metadata.fields();
 
-        let field_values = values.field_values();
-        let mut values = vec![None; fields.len()];
+        // Note (Dasaav): I was not initially sure it was stable, but drop order is guaranteed
+        // to be reversed from the declaration order for these bump allocated vecs:
+        // https://doc.rust-lang.org/reference/destructors.html#r-destructors.scope.intro
+        let field_values = values.field_values(&self.bump);
+        let mut values = bumpalo::vec![in &self.bump; None; fields.len()];
 
         for (index, value) in &field_values {
             if *index < values.len() {
@@ -239,7 +246,7 @@ impl Forwarder {
 
         let values = fields.value_set_all(&values);
 
-        f(self, metadata, &values);
+        Some(f(self, metadata, &values))
     }
 }
 

@@ -1787,6 +1787,7 @@ dependencies = [
 name = "me3-ipc"
 version = "0.14.0"
 dependencies = [
+ "bumpalo",
  "libc",
  "me3-env",
  "me3-launcher-attach-protocol",
@@ -1812,9 +1813,7 @@ dependencies = [
  "me3-mod-protocol",
  "me3_telemetry",
  "rkyv",
- "sentry",
  "tracing",
- "tracing-subscriber",
  "windows 0.62.2",
  "winresource",
 ]
