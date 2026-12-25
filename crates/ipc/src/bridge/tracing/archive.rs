@@ -231,30 +231,32 @@ impl<'a, R: CallsiteResolver> ValueSetVisitor<'a, R> {
     pub fn record_attributes(
         &'a mut self,
         attributes: &tracing::span::Attributes<'_>,
-    ) -> Option<Attributes<'a>> {
+    ) -> Attributes<'a> {
         let callsite = self.resolver.register_callsite(attributes.metadata());
 
-        let values = self.record_fields(attributes, Some(callsite))?;
-        let parent = Parent::of_attributes(attributes);
+        let values = self
+            .record_fields(attributes, Some(callsite))
+            .expect("failed to record fields with explicit callsite?");
 
-        Some(Attributes {
+        Attributes {
             values,
-            parent,
+            parent: Parent::of_attributes(attributes),
             callsite_id: callsite.callsite_id(),
-        })
+        }
     }
 
-    pub fn record_event(&'a mut self, event: &tracing::Event<'_>) -> Option<Event<'a>> {
+    pub fn record_event(&'a mut self, event: &tracing::Event<'_>) -> Event<'a> {
         let callsite = self.resolver.register_callsite(event.metadata());
 
-        let values = self.record_fields(event, Some(callsite))?;
-        let parent = Parent::of_event(event);
+        let values = self
+            .record_fields(event, Some(callsite))
+            .expect("failed to record fields with explicit callsite?");
 
-        Some(Event {
+        Event {
             values,
-            parent,
+            parent: Parent::of_event(event),
             callsite_id: callsite.callsite_id(),
-        })
+        }
     }
 
     pub fn record_fields(

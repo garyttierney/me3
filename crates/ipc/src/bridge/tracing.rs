@@ -335,10 +335,7 @@ impl Subscriber for BridgeToParent {
     fn new_span(&self, attributes: &span::Attributes<'_>) -> span::Id {
         let mut visitor = ValueSetVisitor::new(self);
 
-        let attributes = visitor
-            .record_attributes(attributes)
-            .expect("span creation failed");
-
+        let attributes = visitor.record_attributes(attributes);
         let span_id = self.new_span_id();
 
         self.send_to_subscriber(SubscriberMsg::NewSpan {
@@ -376,13 +373,8 @@ impl Subscriber for BridgeToParent {
 
     fn event(&self, event: &Event<'_>) {
         let mut visitor = ValueSetVisitor::new(self);
-
         let event = visitor.record_event(event);
-        debug_assert_matches!(event, Some(_), "failed to record event");
-
-        if let Some(event) = event {
-            self.send_to_subscriber(SubscriberMsg::Event(event));
-        }
+        self.send_to_subscriber(SubscriberMsg::Event(event));
     }
 
     fn enter(&self, span: &span::Id) {
