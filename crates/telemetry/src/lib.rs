@@ -192,6 +192,7 @@ impl TelemetryConfig {
             ..self
         }
     }
+
     pub fn enabled(self, enabled: bool) -> Self {
         Self { enabled, ..self }
     }

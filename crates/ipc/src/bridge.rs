@@ -30,6 +30,7 @@ mod mapping;
 mod rel;
 mod shared;
 mod signal;
+pub mod tracing;
 
 /// An IPC bridge to the parent process.
 ///

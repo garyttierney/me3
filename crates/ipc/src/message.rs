@@ -1,10 +1,13 @@
-use rkyv::{with::InlineAsBox, Archive, Deserialize, Serialize};
+use rkyv::{with::InlineAsBox, Archive, Serialize};
 
-use crate::request::{Request, RequestError, RequestId, Response};
+use crate::{
+    bridge::tracing::SubscriberMsg,
+    request::{Request, RequestError, RequestId, Response},
+};
 
 /// Messages that can be received by
 /// [`BridgeToChild::recv_loop`](crate::bridge::BridgeToChild::recv_loop).
-#[derive(Clone, Archive, Serialize, Deserialize)]
+#[derive(Clone, Archive, Serialize)]
 pub enum MsgToParent<'a> {
     /// A single log message from the child process meant for the console.
     ConsoleLog(#[rkyv(with = InlineAsBox)] &'a [u8]),
@@ -17,11 +20,14 @@ pub enum MsgToParent<'a> {
     /// The message thread must use [`Response::forward`](crate::request::Response::forward) to
     /// unblock the thread waiting on the response.
     Response((RequestId, Result<Response, RequestError>)),
+
+    /// Tracing subscriber message from the child process.
+    Subscriber(SubscriberMsg<'a>),
 }
 
 /// Messages that can be received by
 /// [`BridgeToParent::recv_loop`](crate::bridge::BridgeToParent::recv_loop).
-#[derive(Clone, Archive, Serialize, Deserialize)]
+#[derive(Clone, Archive, Serialize)]
 pub enum MsgToChild {
     /// RPC request coming from the parent process.
     ///

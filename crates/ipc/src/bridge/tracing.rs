@@ -1,0 +1,382 @@
+use std::{
+    debug_assert_matches, env,
+    num::NonZeroU64,
+    sync::{atomic::Ordering, RwLock},
+};
+
+use rkyv::{with::Inline, Archive, Serialize};
+use rustc_hash::{FxBuildHasher, FxHashMap};
+use tracing::{
+    callsite, dispatcher, level_filters::LevelFilter, span, subscriber::Interest, Event, Metadata,
+    Subscriber,
+};
+
+use crate::{
+    bridge::{tracing::archive::ValueSetVisitor, BridgeToParent},
+    message::MsgToParent,
+};
+
+mod archive;
+
+#[derive(Debug, Default)]
+pub struct Forwarder {
+    span_id_map: FxHashMap<NonZeroU64, span::Id>,
+    metadata: Vec<Option<&'static tracing::Metadata<'static>>>,
+}
+
+#[derive(Clone, Debug, Archive, Serialize)]
+pub enum SubscriberMsg<'a> {
+    RegisterCallsite(#[rkyv(with = Inline)] &'a archive::Metadata<'a>),
+    NewSpan {
+        span: archive::SpanId,
+        attributes: archive::Attributes<'a>,
+    },
+    Record {
+        span: archive::SpanId,
+        values: archive::Record<'a>,
+    },
+    RecordFollowsFrom {
+        span: archive::SpanId,
+        follows: archive::SpanId,
+    },
+    Event(archive::Event<'a>),
+    Enter(archive::SpanId),
+    Exit(archive::SpanId),
+    CloneSpan {
+        old_span: archive::SpanId,
+        new_span: archive::SpanId,
+    },
+    TryClose(archive::SpanId),
+}
+
+impl Forwarder {
+    pub fn forward_to_subscriber(&mut self, msg: &ArchivedSubscriberMsg<'_>) {
+        dispatcher::get_default(|dispatcher| match msg {
+            ArchivedSubscriberMsg::RegisterCallsite(metadata) => {
+                self.register_callsite(metadata, dispatcher);
+            }
+            ArchivedSubscriberMsg::NewSpan { span, attributes } => {
+                self.new_span(span, attributes, dispatcher);
+            }
+            ArchivedSubscriberMsg::Record { span, values } => {
+                self.record(span, values, dispatcher);
+            }
+            ArchivedSubscriberMsg::RecordFollowsFrom { span, follows } => {
+                self.record_follows_from(span, follows, dispatcher);
+            }
+            ArchivedSubscriberMsg::Event(event) => {
+                self.event(event, dispatcher);
+            }
+            ArchivedSubscriberMsg::Enter(span) => {
+                self.with_id(span, |span| dispatcher.enter(&span));
+            }
+            ArchivedSubscriberMsg::Exit(span) => {
+                self.with_id(span, |span| dispatcher.exit(&span));
+            }
+            ArchivedSubscriberMsg::CloneSpan { old_span, new_span } => {
+                if let Some(new_id) = self.with_id(old_span, |span| dispatcher.clone_span(&span)) {
+                    self.insert_id(new_span, new_id);
+                }
+            }
+            ArchivedSubscriberMsg::TryClose(span) => {
+                if let Some(true) = self.with_id(span, |span| dispatcher.try_close(span)) {
+                    self.remove_id(span);
+                }
+            }
+        });
+    }
+
+    fn with_id<T>(
+        &self,
+        raw_id: &<archive::SpanId as Archive>::Archived,
+        f: impl FnOnce(span::Id) -> T,
+    ) -> Option<T> {
+        let span = self.span_id_map.get(&raw_id.to_native())?;
+        Some(f(span.clone()))
+    }
+
+    fn insert_id(&mut self, raw_id: &<archive::SpanId as Archive>::Archived, id: span::Id) {
+        self.span_id_map.insert(raw_id.to_native(), id);
+    }
+
+    fn remove_id(&mut self, raw_id: &<archive::SpanId as Archive>::Archived) {
+        self.span_id_map.remove(&raw_id.to_native());
+    }
+
+    fn register_callsite(
+        &mut self,
+        metadata: &archive::ArchivedMetadata<'_>,
+        dispatcher: &tracing::Dispatch,
+    ) {
+        let callsite_id = metadata.callsite_id() as usize;
+
+        if self.metadata.len() <= callsite_id {
+            self.metadata.resize(callsite_id + 1, None);
+        }
+
+        let metadata = metadata.leak();
+        dispatcher.register_callsite(metadata);
+
+        self.metadata[callsite_id] = Some(metadata);
+    }
+
+    fn new_span(
+        &mut self,
+        raw_id: &<archive::SpanId as Archive>::Archived,
+        attributes: &archive::ArchivedAttributes<'_>,
+        dispatcher: &tracing::Dispatch,
+    ) {
+        self.with_attributes(attributes, |forwarder, metadata, values, parent| {
+            let attributes = match parent {
+                Some(parent) => tracing::span::Attributes::child_of(parent, metadata, values),
+                None => tracing::span::Attributes::new_root(metadata, values),
+            };
+
+            let id = dispatcher.new_span(&attributes);
+            forwarder.insert_id(raw_id, id);
+        });
+    }
+
+    fn record(
+        &mut self,
+        span: &<archive::SpanId as Archive>::Archived,
+        values: &archive::ArchivedValueSet<'_>,
+        dispatcher: &tracing::Dispatch,
+    ) {
+        self.with_values(values, |forwarder, _, values| {
+            forwarder.with_id(span, |span| {
+                let record = tracing::span::Record::new(values);
+                dispatcher.record(&span, &record);
+            });
+        });
+    }
+
+    fn record_follows_from(
+        &mut self,
+        span: &<archive::SpanId as Archive>::Archived,
+        follows: &<archive::SpanId as Archive>::Archived,
+        dispatcher: &tracing::Dispatch,
+    ) {
+        self.with_id(span, |span| {
+            self.with_id(follows, |follows| {
+                dispatcher.record_follows_from(&span, &follows)
+            })
+        });
+    }
+
+    fn event(&mut self, event: &archive::ArchivedAttributes<'_>, dispatcher: &tracing::Dispatch) {
+        self.with_attributes(event, |_, metadata, values, parent| {
+            let event = tracing::Event::new_child_of(parent, metadata, values);
+            dispatcher.event(&event);
+        });
+    }
+
+    fn with_attributes(
+        &mut self,
+        attributes: &archive::ArchivedAttributes<'_>,
+        f: impl FnOnce(
+            &mut Self,
+            &'static tracing::Metadata<'static>,
+            &tracing::field::ValueSet<'_>,
+            Option<span::Id>,
+        ),
+    ) {
+        self.with_values(&attributes.values, |forwarder, metadata, values| {
+            let parent = attributes
+                .parent()
+                .and_then(|id| forwarder.span_id_map.get(&id))
+                .cloned();
+
+            f(forwarder, metadata, values, parent);
+        });
+    }
+
+    fn with_values(
+        &mut self,
+        values: &archive::ArchivedValueSet<'_>,
+        f: impl FnOnce(&mut Self, &'static tracing::Metadata<'static>, &tracing::field::ValueSet<'_>),
+    ) {
+        let Some(&Some(metadata)) = self
+            .metadata
+            .get(values.fields.callsite_id.to_native() as usize)
+        else {
+            return;
+        };
+
+        let fields = metadata.fields();
+
+        let field_values = values.field_values();
+        let mut values = vec![None; fields.len()];
+
+        for (index, value) in &field_values {
+            if *index < values.len() {
+                values[*index] = Some(value as &dyn tracing::Value);
+            }
+        }
+
+        let values = fields.value_set_all(&values);
+
+        f(self, metadata, &values);
+    }
+}
+
+static CALLSITES: RwLock<FxHashMap<callsite::Identifier, &'static archive::Metadata<'static>>> =
+    RwLock::new(FxHashMap::with_hasher(FxBuildHasher));
+
+impl BridgeToParent {
+    fn send_to_subscriber(&self, msg: SubscriberMsg<'_>) {
+        let _ = self.send(MsgToParent::Subscriber(msg));
+    }
+
+    fn get_callsite<'a>(&'a self, id: callsite::Identifier) -> Option<&'a archive::Metadata<'a>> {
+        let callsites = match CALLSITES.read() {
+            Ok(callsites) => callsites,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        callsites.get(&id).cloned()
+    }
+
+    fn get_or_register_callsite<'a>(
+        &'a self,
+        metadata: &'static Metadata<'static>,
+    ) -> &'a archive::Metadata<'a> {
+        if let Some(metadata) = self.get_callsite(metadata.callsite()) {
+            return metadata;
+        }
+
+        let mut callsites = match CALLSITES.write() {
+            Ok(callsites) => callsites,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+
+        let field_names = Box::leak(archive::Metadata::field_names(metadata));
+        let callsite_id = self.shared.callsite_id.fetch_add(1, Ordering::Relaxed);
+
+        let id = metadata.callsite();
+        let metadata = Box::new(archive::Metadata::from_tracing(
+            metadata,
+            field_names,
+            callsite_id,
+        ));
+
+        callsites.entry(id).or_insert(Box::leak(metadata))
+    }
+
+    fn new_span_id(&self) -> span::Id {
+        let raw_id = self.shared.span_id.fetch_add(1, Ordering::Relaxed);
+        span::Id::from_u64(raw_id)
+    }
+}
+
+impl Subscriber for BridgeToParent {
+    fn register_callsite(&self, metadata: &'static Metadata<'static>) -> Interest {
+        self.send_to_subscriber(SubscriberMsg::RegisterCallsite(
+            self.get_or_register_callsite(metadata),
+        ));
+
+        if self.enabled(metadata) {
+            Interest::always()
+        } else {
+            Interest::never()
+        }
+    }
+
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        *metadata.level() <= max_level()
+    }
+
+    fn max_level_hint(&self) -> Option<LevelFilter> {
+        Some(max_level())
+    }
+
+    fn new_span(&self, attributes: &span::Attributes<'_>) -> span::Id {
+        let mut visitor = ValueSetVisitor::new(|id| self.get_callsite(id));
+
+        let attributes = visitor
+            .record_attributes(attributes)
+            .expect("span creation failed");
+
+        let span_id = self.new_span_id();
+
+        self.send_to_subscriber(SubscriberMsg::NewSpan {
+            span: span_id.into_non_zero_u64(),
+            attributes,
+        });
+
+        span_id
+    }
+
+    fn record(&self, span: &span::Id, values: &span::Record<'_>) {
+        let mut visitor = ValueSetVisitor::new(|id| self.get_callsite(id));
+
+        let values = visitor.record_fields(values, None);
+        debug_assert_matches!(values, Some(_));
+
+        if let Some(values) = values {
+            self.send_to_subscriber(SubscriberMsg::Record {
+                span: span.into_non_zero_u64(),
+                values,
+            });
+        }
+    }
+
+    fn record_follows_from(&self, span: &span::Id, follows: &span::Id) {
+        self.send_to_subscriber(SubscriberMsg::RecordFollowsFrom {
+            span: span.into_non_zero_u64(),
+            follows: follows.into_non_zero_u64(),
+        });
+    }
+
+    fn event_enabled(&self, event: &Event<'_>) -> bool {
+        *event.metadata().level() <= max_level()
+    }
+
+    fn event(&self, event: &Event<'_>) {
+        let mut visitor = ValueSetVisitor::new(|id| self.get_callsite(id));
+
+        let event = visitor.record_event(event);
+        debug_assert_matches!(event, Some(_));
+
+        if let Some(event) = event {
+            self.send_to_subscriber(SubscriberMsg::Event(event));
+        }
+    }
+
+    fn enter(&self, span: &span::Id) {
+        self.send_to_subscriber(SubscriberMsg::Enter(span.into_non_zero_u64()));
+    }
+
+    fn exit(&self, span: &span::Id) {
+        self.send_to_subscriber(SubscriberMsg::Exit(span.into_non_zero_u64()));
+    }
+
+    fn clone_span(&self, span: &span::Id) -> span::Id {
+        let new_span = self.new_span_id();
+
+        self.send_to_subscriber(SubscriberMsg::CloneSpan {
+            old_span: span.into_non_zero_u64(),
+            new_span: new_span.into_non_zero_u64(),
+        });
+
+        new_span
+    }
+
+    fn try_close(&self, span: span::Id) -> bool {
+        self.send_to_subscriber(SubscriberMsg::TryClose(span.into_non_zero_u64()));
+        false
+    }
+}
+
+fn max_level() -> LevelFilter {
+    fn level_filter(env_var: &str, default: LevelFilter) -> LevelFilter {
+        env::var(env_var)
+            .ok()
+            .and_then(|env| env.parse().ok())
+            .unwrap_or(default)
+    }
+
+    let console_level = level_filter("ME3_CONSOLE_LOG_LEVEL", LevelFilter::INFO);
+    let file_level = level_filter("ME3_FILE_LOG_LEVEL", LevelFilter::DEBUG);
+
+    console_level.max(file_level)
+}

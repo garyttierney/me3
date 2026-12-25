@@ -531,6 +531,8 @@ fn spawn_msg_thread(bridge: Arc<BridgeToChild>, mut log_file: File) {
         let mut recv_span = bridge.enter_recv_span().unwrap();
         let mut stderr = stderr();
 
+        let mut forwarder = bridge::tracing::Forwarder::default();
+
         loop {
             let msg = match recv_span.recv() {
                 Ok(msg) => msg,
@@ -546,9 +548,9 @@ fn spawn_msg_thread(bridge: Arc<BridgeToChild>, mut log_file: File) {
                         error!(%error, "failed to deserialize response");
                     }
                 }
-
                 ArchivedMsgToParent::ConsoleLog(s) => _ = stderr.write_all(s),
                 ArchivedMsgToParent::FileLog(s) => _ = log_file.write_all(s),
+                ArchivedMsgToParent::Subscriber(msg) => forwarder.forward_to_subscriber(msg),
             }
         }
     });
