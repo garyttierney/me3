@@ -15,12 +15,9 @@ pub fn create_launch_strategy(
 ) -> color_eyre::Result<impl LaunchStrategy> {
     cfg_select! {
         windows => direct::DirectLaunchStrategy::create(),
-        target_os = "linux" => compat_tool::CompatToolLaunchStrategy::create(
-            _me3_config,
-            _game,
-            _exe,
-            _config
-        ),
+        target_os = "linux" => {
+            compat_tool::CompatToolLaunchStrategy::create(_me3_config, _game, _exe, _config)
+        }
     }
 }
 

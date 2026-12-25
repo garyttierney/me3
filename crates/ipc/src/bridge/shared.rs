@@ -1,11 +1,16 @@
 use std::ptr::NonNull;
 
-use crate::bridge::channel::Channel;
+use crate::bridge::{
+    atomic::{PaddedAtomicU32, PaddedAtomicU64},
+    channel::Channel,
+};
 
 #[repr(C)]
 pub struct SharedBridge {
     pub(crate) to_parent: Channel,
     pub(crate) to_child: Channel,
+    pub(crate) span_id: PaddedAtomicU64,
+    pub(crate) callsite_id: PaddedAtomicU32,
 }
 
 impl SharedBridge {
@@ -26,8 +31,11 @@ impl SharedBridge {
             let mut start = start.add(align_offset).cast::<Self>();
 
             let ptr = start.as_ptr();
+
             (&raw mut (*ptr).to_parent).write(Channel::new());
             (&raw mut (*ptr).to_child).write(Channel::new());
+            (&raw mut (*ptr).span_id).write(PaddedAtomicU64::new(1));
+            (&raw mut (*ptr).callsite_id).write(PaddedAtomicU32::new(0));
 
             let bridge = start.as_mut();
 

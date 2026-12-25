@@ -1,4 +1,4 @@
-use std::{collections::HashMap, path::PathBuf, process::Command};
+use std::{collections::HashMap, process::Command};
 
 use me3_mod_protocol::Game;
 use serde::{de::value::MapDeserializer, Deserialize, Serialize};
@@ -10,19 +10,6 @@ pub trait EnvVars {
 
 impl<T: EnvVars> EnvVars for &T {
     const PREFIX: &'static str = T::PREFIX;
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct TelemetryVars {
-    pub enabled: bool,
-
-    pub log_file_path: PathBuf,
-
-    pub trace_id: Option<String>,
-}
-
-impl EnvVars for TelemetryVars {
-    const PREFIX: &'static str = "ME3_TELEMETRY_";
 }
 
 #[derive(Debug, Serialize, Deserialize)]

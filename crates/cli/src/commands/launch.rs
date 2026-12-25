@@ -20,7 +20,7 @@ use clap::{
     ArgAction, Args,
 };
 use color_eyre::eyre::{self, eyre, OptionExt, Report};
-use me3_env::{CommandExt, TelemetryVars};
+use me3_env::CommandExt;
 use me3_ipc::{
     bridge::{self, BridgeToChild},
     message::{ArchivedMsgToParent, MsgToChild},
@@ -434,17 +434,12 @@ pub fn launch(
     debug!("opened log file");
 
     let bridge = Arc::new(bridge::to_child(32, &mut launcher_command)?);
-    spawn_msg_thread(bridge.clone(), log_file);
+    spawn_msg_thread(bridge.clone(), log_file, tracing::Span::current());
 
-    let telemetry_vars = TelemetryVars {
-        enabled: config.options.crash_reporting.unwrap_or_default(),
-        log_file_path: log_file_path.normalize()?.into_path_buf(),
-        trace_id: me3_telemetry::trace_id(),
-    };
+    info!(trace_id = ?me3_telemetry::trace_id());
 
     launcher_command
         .with_env_vars(game.into_vars())
-        .with_env_vars(telemetry_vars)
         .env("SteamAppId", app_id.to_string())
         .env("SteamGameId", app_id.to_string())
         .env("SteamOverlayGameId", app_id.to_string())
@@ -526,10 +521,12 @@ fn attach(
     Ok(())
 }
 
-fn spawn_msg_thread(bridge: Arc<BridgeToChild>, mut log_file: File) {
+fn spawn_msg_thread(bridge: Arc<BridgeToChild>, mut log_file: File, span: tracing::Span) {
     thread::spawn(move || {
         let mut recv_span = bridge.enter_recv_span().unwrap();
         let mut stderr = stderr();
+
+        let mut forwarder = bridge::tracing::Forwarder::new(span.id());
 
         loop {
             let msg = match recv_span.recv() {
@@ -546,9 +543,9 @@ fn spawn_msg_thread(bridge: Arc<BridgeToChild>, mut log_file: File) {
                         error!(%error, "failed to deserialize response");
                     }
                 }
-
                 ArchivedMsgToParent::ConsoleLog(s) => _ = stderr.write_all(s),
                 ArchivedMsgToParent::FileLog(s) => _ = log_file.write_all(s),
+                ArchivedMsgToParent::Subscriber(msg) => forwarder.forward_to_subscriber(msg),
             }
         }
     });

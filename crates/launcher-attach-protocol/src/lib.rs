@@ -9,13 +9,7 @@ use me3_mod_protocol::{
     package::{Package, WithPackageSource as _},
     Game,
 };
-use rkyv::{
-    option::ArchivedOption,
-    rancor::{Fallible, Source},
-    string::ArchivedString,
-    with::{ArchiveWith, AsString, DeserializeWith, SerializeWith},
-    Archive, SerializeUnsized,
-};
+use rkyv::with::{AsString, Map};
 
 #[derive(Clone, Debug, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
 pub struct LaunchRequest {
@@ -64,7 +58,7 @@ pub struct AttachConfig {
     pub savefile_exts: Vec<String>,
 
     /// Path to the cache directory.
-    #[rkyv(with = AsOptionString)]
+    #[rkyv(with = Map<AsString>)]
     pub cache_path: Option<PathBuf>,
 
     /// Suspend the game until a debugger is attached?
@@ -112,56 +106,6 @@ impl AttachConfig {
         native_base_dirs
             .chain(package_base_dirs)
             .chain(self.cache_path.clone())
-    }
-}
-
-struct AsOptionString;
-
-impl ArchiveWith<Option<PathBuf>> for AsOptionString {
-    type Archived = ArchivedOption<ArchivedString>;
-    type Resolver = <Option<String> as Archive>::Resolver;
-
-    fn resolve_with(
-        field: &Option<PathBuf>,
-        resolver: Self::Resolver,
-        out: rkyv::Place<Self::Archived>,
-    ) {
-        Option::<String>::resolve(
-            &field.clone().map(|path| path.to_string_lossy().to_string()),
-            resolver,
-            out,
-        );
-    }
-}
-
-impl<S: Fallible + ?Sized> SerializeWith<Option<PathBuf>, S> for AsOptionString
-where
-    S::Error: Source,
-    str: SerializeUnsized<S>,
-{
-    fn serialize_with(
-        field: &Option<PathBuf>,
-        serializer: &mut S,
-    ) -> Result<Self::Resolver, <S as Fallible>::Error> {
-        rkyv::Serialize::serialize(
-            &field.clone().map(|path| path.to_string_lossy().to_string()),
-            serializer,
-        )
-    }
-}
-
-impl<D> DeserializeWith<ArchivedOption<ArchivedString>, Option<PathBuf>, D> for AsOptionString
-where
-    D: Fallible + ?Sized,
-{
-    fn deserialize_with(
-        field: &ArchivedOption<ArchivedString>,
-        _: &mut D,
-    ) -> Result<Option<PathBuf>, D::Error> {
-        match field {
-            ArchivedOption::Some(field) => Ok(Some(PathBuf::from(field.as_str()))),
-            ArchivedOption::None => Ok(None),
-        }
     }
 }
 

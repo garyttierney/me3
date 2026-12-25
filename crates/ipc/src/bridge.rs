@@ -30,6 +30,7 @@ mod mapping;
 mod rel;
 mod shared;
 mod signal;
+pub mod tracing;
 
 /// An IPC bridge to the parent process.
 ///
@@ -66,7 +67,7 @@ pub enum BridgeError {
 }
 
 #[derive(Clone)]
-pub struct LogWriter<F: Fn(&str) -> MsgToParent<'_> + Clone> {
+pub struct LogWriter<F: Fn(&str) -> MsgToParent<'_, '_> + Clone> {
     bridge: BridgeToParent,
     to_msg: F,
 }
@@ -131,7 +132,7 @@ impl BridgeToParent {
     #[inline]
     pub fn console_log_writer(
         &self,
-    ) -> LogWriter<impl Fn(&str) -> MsgToParent<'_> + Clone + 'static> {
+    ) -> LogWriter<impl Fn(&str) -> MsgToParent<'_, '_> + Clone + 'static> {
         LogWriter {
             bridge: self.clone(),
             to_msg: |s| MsgToParent::ConsoleLog(s.as_bytes()),
@@ -143,7 +144,9 @@ impl BridgeToParent {
     ///
     /// The writer will error if it receives invalid UTF-8.
     #[inline]
-    pub fn file_log_writer(&self) -> LogWriter<impl Fn(&str) -> MsgToParent<'_> + Clone + 'static> {
+    pub fn file_log_writer(
+        &self,
+    ) -> LogWriter<impl Fn(&str) -> MsgToParent<'_, '_> + Clone + 'static> {
         LogWriter {
             bridge: self.clone(),
             to_msg: |s| MsgToParent::FileLog(s.as_bytes()),
@@ -225,14 +228,14 @@ impl BridgeToChild {
     /// Receive messages from the child process.
     ///
     /// Only one thread can be in this span at a time.
-    pub fn enter_recv_span<'a>(
+    pub fn enter_recv_span(
         &self,
-    ) -> Result<RecvSpanGuard<'_, MsgToParent<'a>, rancor::Error>, SpanError> {
+    ) -> Result<RecvSpanGuard<'_, MsgToParent<'_, '_>, rancor::Error>, SpanError> {
         self.shared.to_parent.enter_recv_span()
     }
 }
 
-impl<F: Fn(&str) -> MsgToParent<'_> + Clone> io::Write for LogWriter<F> {
+impl<F: Fn(&str) -> MsgToParent<'_, '_> + Clone> io::Write for LogWriter<F> {
     #[inline]
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let str = str::from_utf8(buf).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;

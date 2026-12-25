@@ -2,14 +2,12 @@
 
 use std::{panic::AssertUnwindSafe, process};
 
-use me3_env::TelemetryVars;
 use me3_ipc::{
     bridge::BridgeToParent,
     message::ArchivedMsgToChild,
     request::{Request, RequestId},
 };
 use me3_launcher_attach_protocol::LaunchResult;
-use me3_telemetry::TelemetryConfig;
 use rkyv::api::high::deserialize;
 use tracing::{info, instrument};
 
@@ -50,20 +48,8 @@ fn run(bridge: BridgeToParent) -> eyre::Result<()> {
 fn main() -> eyre::Result<()> {
     me3_telemetry::install_error_handler();
 
-    let telemetry_vars = me3_env::deserialize_from_env::<TelemetryVars>()?;
-
     let bridge = me3_ipc::bridge::to_parent()?;
-
-    let console_writer = bridge.console_log_writer();
-    let file_writer = bridge.file_log_writer();
-
-    let telemetry_config = TelemetryConfig::default()
-        .enabled(telemetry_vars.enabled)
-        .with_console_writer(move || console_writer.clone())
-        .with_file_writer(move || file_writer.clone())
-        .capture_panics(true);
-
-    let _telemetry = me3_telemetry::install(telemetry_config);
+    bridge.init_subscriber();
 
     me3_telemetry::with_root_span("launcher", "run", || run(bridge))
 }
