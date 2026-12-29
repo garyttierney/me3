@@ -27,8 +27,8 @@ mod archive;
 #[derive(Debug)]
 pub struct Forwarder {
     parent: Option<span::Id>,
-    span_id_map: FxHashMap<NonZeroU64, span::Id>,
-    metadata: Vec<Option<&'static tracing::Metadata<'static>>>,
+    span_id_map: FxHashMap<NonZeroU64, Option<span::Id>>,
+    metadata: Vec<Option<(&'static tracing::Metadata<'static>, Interest)>>,
     bump: bumpalo::Bump,
 }
 
@@ -91,9 +91,8 @@ impl Forwarder {
                 self.with_id(span, |span| dispatcher.exit(&span));
             }
             ArchivedSubscriberMsg::CloneSpan { old_span, new_span } => {
-                if let Some(new_id) = self.with_id(old_span, |span| dispatcher.clone_span(&span)) {
-                    self.insert_id(new_span, new_id);
-                }
+                let new_id = self.with_id(old_span, |span| dispatcher.clone_span(&span));
+                self.insert_id(new_span, new_id);
             }
             ArchivedSubscriberMsg::TryClose(span) => {
                 if let Some(true) = self.with_id(span, |span| dispatcher.try_close(span)) {
@@ -109,14 +108,14 @@ impl Forwarder {
         f: impl FnOnce(span::Id) -> T,
     ) -> Option<T> {
         if let Some(span) = self.span_id_map.get(&raw_id.to_native()) {
-            Some(f(span.clone()))
+            Some(f(span.clone()?))
         } else {
             warn!(id = raw_id.to_native(), "span does not exist");
             None
         }
     }
 
-    fn insert_id(&mut self, raw_id: &<archive::SpanId as Archive>::Archived, id: span::Id) {
+    fn insert_id(&mut self, raw_id: &<archive::SpanId as Archive>::Archived, id: Option<span::Id>) {
         if self.span_id_map.insert(raw_id.to_native(), id).is_some() {
             warn!(id = raw_id.to_native(), "span id collision");
         };
@@ -126,6 +125,35 @@ impl Forwarder {
         if self.span_id_map.remove(&raw_id.to_native()).is_none() {
             warn!(id = raw_id.to_native(), "span does not exist");
         };
+    }
+
+    fn get_callsite(
+        &self,
+        callsite_id: &<archive::CallsiteId as Archive>::Archived,
+    ) -> Option<(&'static tracing::Metadata<'static>, Interest)> {
+        let callsite = self.metadata.get(callsite_id.to_native() as usize)?.clone();
+        if callsite.is_none() {
+            warn!(id = callsite_id.to_native(), "callsite does not exist");
+        }
+        callsite
+    }
+
+    fn is_enabled(
+        &self,
+        callsite_id: &<archive::CallsiteId as Archive>::Archived,
+        dispatcher: &tracing::Dispatch,
+    ) -> bool {
+        let Some((metadata, interest)) = self.get_callsite(callsite_id) else {
+            return false;
+        };
+
+        if interest.is_always() {
+            true
+        } else if interest.is_sometimes() {
+            dispatcher.enabled(metadata)
+        } else {
+            false
+        }
     }
 
     fn register_callsite(
@@ -146,13 +174,13 @@ impl Forwarder {
         }
 
         let metadata = metadata.leak();
-        dispatcher.register_callsite(metadata);
+        let interest = dispatcher.register_callsite(metadata);
 
         if self.metadata[callsite_id].is_some() {
             warn!(id = callsite_id, "callsite id collision");
         }
 
-        self.metadata[callsite_id] = Some(metadata);
+        self.metadata[callsite_id] = Some((metadata, interest));
     }
 
     fn new_span(
@@ -161,6 +189,11 @@ impl Forwarder {
         attributes: &archive::ArchivedAttributes<'_, '_>,
         dispatcher: &tracing::Dispatch,
     ) {
+        if !self.is_enabled(&attributes.callsite_id, dispatcher) {
+            self.insert_id(raw_id, None);
+            return;
+        }
+
         let id = self.with_attributes(attributes, |forwarder, metadata, values, parent| {
             let attributes = match parent.or(forwarder.parent.clone()) {
                 Some(parent) => tracing::span::Attributes::child_of(parent, metadata, values),
@@ -170,9 +203,7 @@ impl Forwarder {
             dispatcher.new_span(&attributes)
         });
 
-        if let Some(id) = id {
-            self.insert_id(raw_id, id);
-        }
+        self.insert_id(raw_id, id);
     }
 
     fn record(
@@ -207,6 +238,10 @@ impl Forwarder {
         event: &archive::ArchivedAttributes<'_, '_>,
         dispatcher: &tracing::Dispatch,
     ) {
+        if !self.is_enabled(&event.callsite_id, dispatcher) {
+            return;
+        }
+
         self.with_attributes(event, |forwarder, metadata, values, parent| {
             let parent = parent.or(forwarder.parent.clone());
             let event = tracing::Event::new_child_of(parent, metadata, values);
@@ -225,13 +260,18 @@ impl Forwarder {
         ) -> T,
     ) -> Option<T> {
         self.with_values(&attributes.values, |forwarder, metadata, values| {
-            let parent = attributes
+            let parent = match attributes
                 .parent()
                 .and_then(|id| forwarder.span_id_map.get(&id))
-                .cloned();
+            {
+                Some(Some(parent)) => Some(parent.clone()),
+                Some(None) => return None,
+                None => None,
+            };
 
-            f(forwarder, metadata, values, parent)
+            Some(f(forwarder, metadata, values, parent))
         })
+        .flatten()
     }
 
     fn with_values<T>(
@@ -239,14 +279,7 @@ impl Forwarder {
         values: &archive::ArchivedValueSet<'_, '_>,
         f: impl FnOnce(&Self, &'static tracing::Metadata<'static>, &tracing::field::ValueSet<'_>) -> T,
     ) -> Option<T> {
-        let Some(&Some(metadata)) = self.metadata.get(values.callsite_id.to_native() as usize)
-        else {
-            warn!(
-                id = values.callsite_id.to_native(),
-                "callsite does not exist",
-            );
-            return None;
-        };
+        let (metadata, _) = self.get_callsite(&values.callsite_id)?;
 
         let fields = metadata.fields();
 
