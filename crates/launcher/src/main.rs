@@ -9,7 +9,7 @@ use me3_ipc::{
 };
 use me3_launcher_attach_protocol::LaunchResult;
 use rkyv::api::high::deserialize;
-use tracing::{info, instrument};
+use tracing::{info, info_span, instrument};
 
 use crate::game::Game;
 
@@ -51,5 +51,5 @@ fn main() -> eyre::Result<()> {
     let bridge = me3_ipc::bridge::to_parent()?;
     bridge.init_subscriber();
 
-    me3_telemetry::with_root_span("launcher", "run", || run(bridge))
+    me3_telemetry::with_root_span(info_span!("launcher"), "run", || run(bridge))
 }

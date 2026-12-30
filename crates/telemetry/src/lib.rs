@@ -19,16 +19,19 @@ pub struct Telemetry {
 }
 
 pub fn with_root_span<T>(
-    name: &str,
+    span: tracing::Span,
     op: &str,
     f: impl FnOnce() -> color_eyre::Result<T>,
 ) -> color_eyre::Result<T> {
+    let _guard = span.enter();
+
     #[cfg(feature = "sentry")]
     let transaction = {
         use sentry::{Hub, TransactionContext, TransactionOrSpan};
 
         let hub = Hub::main();
 
+        let name = span.metadata().unwrap().name();
         let transaction_context = TransactionContext::new(name, op);
 
         sentry::start_session();

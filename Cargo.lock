@@ -1794,6 +1794,7 @@ dependencies = [
  "rkyv",
  "rustc-hash",
  "serde",
+ "sharded-slab",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",

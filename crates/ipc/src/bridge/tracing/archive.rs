@@ -88,14 +88,14 @@ pub enum Parent {
 }
 
 #[derive(Debug)]
-pub struct ValueSetVisitor<'a, 'bump, R> {
+pub struct ValueSetVisitor<'a, 'bump, S> {
     bump: &'bump bumpalo::Bump,
     buf: bumpalo::collections::Vec<'bump, (Field, InlineStr<'bump>)>,
     callsite: Option<&'a Metadata<'a>>,
-    resolver: R,
+    subscriber: S,
 }
 
-pub trait CallsiteResolver {
+pub trait SubscriberProxy {
     fn resolve_callsite(
         &mut self,
         callsite: tracing::callsite::Identifier,
@@ -105,6 +105,8 @@ pub trait CallsiteResolver {
         &mut self,
         metadata: &'static tracing::Metadata<'static>,
     ) -> &'static Metadata<'static>;
+
+    fn get_global_id(&self, id: &tracing::span::Id) -> Option<SpanId>;
 }
 
 pub trait RecordFieldsExt: RecordFields {
@@ -232,13 +234,13 @@ impl ArchivedValueSet<'_, '_> {
     }
 }
 
-impl<'a, 'bump, R: CallsiteResolver> ValueSetVisitor<'a, 'bump, R> {
-    pub fn new(resolver: R, bump: &'bump bumpalo::Bump) -> Self {
+impl<'a, 'bump, S: SubscriberProxy> ValueSetVisitor<'a, 'bump, S> {
+    pub fn new(subscriber: S, bump: &'bump bumpalo::Bump) -> Self {
         Self {
             buf: bumpalo::vec![in bump],
             bump,
             callsite: None,
-            resolver,
+            subscriber,
         }
     }
 
@@ -246,29 +248,29 @@ impl<'a, 'bump, R: CallsiteResolver> ValueSetVisitor<'a, 'bump, R> {
         &'a mut self,
         attributes: &tracing::span::Attributes<'_>,
     ) -> Attributes<'a, 'bump> {
-        let callsite = self.resolver.register_callsite(attributes.metadata());
-
+        let callsite = self.subscriber.register_callsite(attributes.metadata());
+        let parent = Parent::of_attributes(attributes, &self.subscriber);
         let values = self
             .record_fields(attributes, Some(callsite))
             .expect("failed to record fields with explicit callsite?");
 
         Attributes {
             values,
-            parent: Parent::of_attributes(attributes),
+            parent,
             callsite_id: callsite.callsite_id(),
         }
     }
 
     pub fn record_event(&'a mut self, event: &tracing::Event<'_>) -> Event<'a, 'bump> {
-        let callsite = self.resolver.register_callsite(event.metadata());
-
+        let callsite = self.subscriber.register_callsite(event.metadata());
+        let parent = Parent::of_event(event, &self.subscriber);
         let values = self
             .record_fields(event, Some(callsite))
             .expect("failed to record fields with explicit callsite?");
 
         Event {
             values,
-            parent: Parent::of_event(event),
+            parent,
             callsite_id: callsite.callsite_id(),
         }
     }
@@ -297,7 +299,7 @@ impl<'a, 'bump, R: CallsiteResolver> ValueSetVisitor<'a, 'bump, R> {
     }
 }
 
-impl<R: CallsiteResolver> Visit for ValueSetVisitor<'_, '_, R> {
+impl<S: SubscriberProxy> Visit for ValueSetVisitor<'_, '_, S> {
     fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
         self.record_debug(field, &tracing::field::display(value));
     }
@@ -305,7 +307,7 @@ impl<R: CallsiteResolver> Visit for ValueSetVisitor<'_, '_, R> {
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn core::fmt::Debug) {
         let callsite_id = match &mut self.callsite {
             Some(callsite) => callsite.callsite_id(),
-            none if let Some(callsite) = self.resolver.resolve_callsite(field.callsite()) => {
+            none if let Some(callsite) = self.subscriber.resolve_callsite(field.callsite()) => {
                 none.insert(callsite).callsite_id()
             }
             _ => return,
@@ -336,26 +338,44 @@ impl ArchivedInlineOptionStr<'_> {
 }
 
 impl Parent {
-    fn of_attributes(attrs: &tracing::span::Attributes<'_>) -> Self {
-        Self::from_parts(attrs.is_root(), attrs.is_contextual(), attrs.parent())
+    fn of_attributes<S: SubscriberProxy>(
+        attrs: &tracing::span::Attributes<'_>,
+        subscriber: &S,
+    ) -> Self {
+        Self::from_parts(
+            attrs.is_root(),
+            attrs.is_contextual(),
+            attrs.parent(),
+            subscriber,
+        )
     }
 
-    fn of_event(event: &tracing::Event<'_>) -> Self {
-        Self::from_parts(event.is_root(), event.is_contextual(), event.parent())
+    fn of_event<S: SubscriberProxy>(event: &tracing::Event<'_>, subscriber: &S) -> Self {
+        Self::from_parts(
+            event.is_root(),
+            event.is_contextual(),
+            event.parent(),
+            subscriber,
+        )
     }
 
-    fn from_parts(
+    fn from_parts<S: SubscriberProxy>(
         is_root: bool,
         is_contextual: bool,
         explicit: Option<&tracing::span::Id>,
+        subscriber: &S,
     ) -> Self {
         if !is_root
             && is_contextual
-            && let Some(parent) = tracing::span::Span::current().id()
+            && let Some(parent) = tracing::span::Span::current()
+                .id()
+                .and_then(|id| subscriber.get_global_id(&id))
         {
-            Parent::Explicit(parent.into_non_zero_u64())
-        } else if !is_root && let Some(parent) = explicit {
-            Parent::Explicit(parent.into_non_zero_u64())
+            Parent::Explicit(parent)
+        } else if !is_root
+            && let Some(parent) = explicit.and_then(|id| subscriber.get_global_id(id))
+        {
+            Parent::Explicit(parent)
         } else {
             Parent::Root
         }

@@ -15,6 +15,7 @@ use crate::{
         channel::SendRecvError,
         mapping::{FileMapping, FileView},
         shared::SharedBridge,
+        tracing::Tracing,
     },
     message::{MsgToChild, MsgToParent},
     request::{
@@ -41,6 +42,7 @@ pub mod tracing;
 #[derive(Clone)]
 pub struct BridgeToParent {
     shared: &'static SharedBridge,
+    tracing: Arc<Tracing>,
 }
 
 /// An IPC bridge to the child process.
@@ -89,7 +91,7 @@ pub fn to_parent() -> Result<BridgeToParent, BridgeError> {
         mem::forget(file_view);
         mem::forget(file_mapping);
 
-        Ok(BridgeToParent { shared })
+        Ok(BridgeToParent::new(shared))
     });
     BRIDGE.clone()
 }
@@ -125,6 +127,13 @@ pub fn to_child(size_mb: u32, command: &mut Command) -> Result<BridgeToChild, Br
 }
 
 impl BridgeToParent {
+    fn new(shared: &'static SharedBridge) -> Self {
+        Self {
+            shared,
+            tracing: Arc::default(),
+        }
+    }
+
     /// Returns a writer implementing [`io::Write`] for sending [`MsgToParent::ConsoleLog`]
     /// messages.
     ///

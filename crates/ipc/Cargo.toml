@@ -14,6 +14,7 @@ me3-launcher-attach-protocol.workspace = true
 rkyv.workspace = true
 rustc-hash.workspace = true
 serde = { workspace = true, features = ["derive"] }
+sharded-slab.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-core = "0.1"

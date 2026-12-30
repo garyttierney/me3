@@ -8,15 +8,17 @@ use std::{
 
 use rkyv::{with::Inline, Archive, Serialize};
 use rustc_hash::{FxBuildHasher, FxHashMap};
+use sharded_slab::Slab;
 use tracing::{
-    callsite, dispatcher, level_filters::LevelFilter, span, subscriber::Interest, trace, warn,
-    Event, Metadata, Subscriber,
+    callsite, dispatcher, level_filters::LevelFilter, subscriber::Interest, trace, warn, Event,
+    Metadata, Subscriber,
 };
+use tracing_core::span;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::{
     bridge::{
-        tracing::archive::{CallsiteResolver, ValueSetVisitor},
+        tracing::archive::{SpanId, ValueSetVisitor},
         BridgeToParent,
     },
     message::MsgToParent,
@@ -55,6 +57,18 @@ pub enum SubscriberMsg<'a, 'bump> {
         new_span: archive::SpanId,
     },
     TryClose(archive::SpanId),
+}
+
+#[derive(Default)]
+pub(crate) struct Tracing {
+    callsites: RwLock<FxHashMap<callsite::Identifier, &'static archive::Metadata<'static>>>,
+    spans: Slab<Span>,
+}
+
+#[derive(Clone)]
+struct Span {
+    metadata: &'static tracing::Metadata<'static>,
+    global_id: SpanId,
 }
 
 impl Forwarder {
@@ -107,12 +121,11 @@ impl Forwarder {
         raw_id: &<archive::SpanId as Archive>::Archived,
         f: impl FnOnce(span::Id) -> T,
     ) -> Option<T> {
-        if let Some(span) = self.span_id_map.get(&raw_id.to_native()) {
-            Some(f(span.clone()?))
-        } else {
+        let span = self.span_id_map.get(&raw_id.to_native());
+        if span.is_none() {
             warn!(id = raw_id.to_native(), "span does not exist");
-            None
         }
+        Some(f(span?.clone()?))
     }
 
     fn insert_id(&mut self, raw_id: &<archive::SpanId as Archive>::Archived, id: Option<span::Id>) {
@@ -301,9 +314,6 @@ impl Forwarder {
     }
 }
 
-static CALLSITES: RwLock<FxHashMap<callsite::Identifier, &'static archive::Metadata<'static>>> =
-    RwLock::new(FxHashMap::with_hasher(FxBuildHasher));
-
 impl BridgeToParent {
     pub fn init_subscriber(&self) {
         self.clone().init();
@@ -317,7 +327,7 @@ impl BridgeToParent {
         &self,
         id: callsite::Identifier,
     ) -> Option<&'static archive::Metadata<'static>> {
-        let callsites = match CALLSITES.read() {
+        let callsites = match self.tracing.callsites.read() {
             Ok(callsites) => callsites,
             Err(poisoned) => poisoned.into_inner(),
         };
@@ -332,7 +342,7 @@ impl BridgeToParent {
             return metadata;
         }
 
-        let mut callsites = match CALLSITES.write() {
+        let mut callsites = match self.tracing.callsites.write() {
             Ok(callsites) => callsites,
             Err(poisoned) => poisoned.into_inner(),
         };
@@ -352,26 +362,60 @@ impl BridgeToParent {
         callsites.entry(id).or_insert(Box::leak(metadata))
     }
 
-    fn new_span_id(&self) -> span::Id {
-        let raw_id = self.shared.span_id.fetch_add(1, Ordering::Relaxed);
-        span::Id::from_u64(raw_id)
+    fn alloc_span(&self, metadata: &'static tracing::Metadata<'static>) -> (span::Id, SpanId) {
+        let global_id = span::Id::from_u64(self.shared.span_id.fetch_add(1, Ordering::Relaxed))
+            .into_non_zero_u64();
+
+        let slab_key = self
+            .tracing
+            .spans
+            .insert(Span {
+                metadata,
+                global_id,
+            })
+            .expect("slab is full");
+
+        let span_id = span::Id::from_u64(slab_key as u64 + 1);
+
+        (span_id, global_id)
+    }
+
+    fn with_span<T>(&self, span_id: &span::Id, f: impl FnOnce(Span) -> T) -> Option<T> {
+        let span = self.tracing.spans.get((span_id.into_u64() - 1) as usize);
+        if span.is_none() {
+            warn!(?span_id, "span does not exist");
+        }
+        Some(f({ span?.clone() }))
+    }
+
+    fn with_remove_span(&self, span_id: &span::Id, f: impl FnOnce(Span)) -> bool {
+        self.with_span(span_id, f)
+            .is_some_and(|_| self.tracing.spans.remove((span_id.into_u64() - 1) as usize))
     }
 }
 
-impl CallsiteResolver for &BridgeToParent {
-    fn register_callsite(
-        &mut self,
-        metadata: &'static tracing::Metadata<'static>,
-    ) -> &'static archive::Metadata<'static> {
-        self.get_or_register_callsite(metadata)
-    }
-
+impl archive::SubscriberProxy for &BridgeToParent {
     fn resolve_callsite(
         &mut self,
         id: tracing::callsite::Identifier,
     ) -> Option<&'static archive::Metadata<'static>> {
-        self.get_callsite(id)
+        BridgeToParent::get_callsite(self, id)
     }
+
+    fn register_callsite(
+        &mut self,
+        metadata: &'static tracing::Metadata<'static>,
+    ) -> &'static archive::Metadata<'static> {
+        BridgeToParent::get_or_register_callsite(self, metadata)
+    }
+
+    fn get_global_id(&self, id: &tracing::span::Id) -> Option<SpanId> {
+        BridgeToParent::with_span(self, id, |span| span.global_id)
+    }
+}
+
+thread_local! {
+    static SPAN_STACK: RefCell<Vec<(span::Id, Span)>> = const { RefCell::new(Vec::new()) };
 }
 
 impl Subscriber for BridgeToParent {
@@ -398,11 +442,13 @@ impl Subscriber for BridgeToParent {
         bump(|bump| {
             let mut visitor = ValueSetVisitor::new(self, bump);
 
+            let metadata = attributes.metadata();
             let attributes = visitor.record_attributes(attributes);
-            let span_id = self.new_span_id();
+
+            let (span_id, global_id) = self.alloc_span(metadata);
 
             self.send_to_subscriber(SubscriberMsg::NewSpan {
-                span: span_id.into_non_zero_u64(),
+                span: global_id,
                 attributes,
             });
 
@@ -418,18 +464,24 @@ impl Subscriber for BridgeToParent {
             debug_assert_matches!(values, Some(_), "failed to record field values");
 
             if let Some(values) = values {
-                self.send_to_subscriber(SubscriberMsg::Record {
-                    span: span.into_non_zero_u64(),
-                    values,
+                self.with_span(span, |span| {
+                    self.send_to_subscriber(SubscriberMsg::Record {
+                        span: span.global_id,
+                        values,
+                    })
                 });
             }
         });
     }
 
     fn record_follows_from(&self, span: &span::Id, follows: &span::Id) {
-        self.send_to_subscriber(SubscriberMsg::RecordFollowsFrom {
-            span: span.into_non_zero_u64(),
-            follows: follows.into_non_zero_u64(),
+        self.with_span(span, |span| {
+            self.with_span(follows, |follows| {
+                self.send_to_subscriber(SubscriberMsg::RecordFollowsFrom {
+                    span: span.global_id,
+                    follows: follows.global_id,
+                });
+            });
         });
     }
 
@@ -445,28 +497,52 @@ impl Subscriber for BridgeToParent {
         });
     }
 
-    fn enter(&self, span: &span::Id) {
-        self.send_to_subscriber(SubscriberMsg::Enter(span.into_non_zero_u64()));
+    fn enter(&self, id: &span::Id) {
+        self.with_span(id, |span| {
+            SPAN_STACK.with_borrow_mut(|stack| stack.push((id.clone(), span.clone())));
+
+            self.send_to_subscriber(SubscriberMsg::Enter(span.global_id));
+        });
     }
 
-    fn exit(&self, span: &span::Id) {
-        self.send_to_subscriber(SubscriberMsg::Exit(span.into_non_zero_u64()));
+    fn exit(&self, id: &span::Id) {
+        self.with_span(id, |span| {
+            SPAN_STACK.with_borrow_mut(|stack| {
+                if let Some(pos) = stack.iter().rposition(|(span_id, _)| span_id == id) {
+                    stack.remove(pos);
+                }
+            });
+
+            self.send_to_subscriber(SubscriberMsg::Exit(span.global_id));
+        });
     }
 
     fn clone_span(&self, span: &span::Id) -> span::Id {
-        let new_span = self.new_span_id();
+        self.with_span(span, |span| {
+            let (new_id, new_global_id) = self.alloc_span(span.metadata);
 
-        self.send_to_subscriber(SubscriberMsg::CloneSpan {
-            old_span: span.into_non_zero_u64(),
-            new_span: new_span.into_non_zero_u64(),
-        });
+            self.send_to_subscriber(SubscriberMsg::CloneSpan {
+                old_span: span.global_id,
+                new_span: new_global_id,
+            });
 
-        new_span
+            new_id
+        })
+        .unwrap_or_else(|| span.clone())
     }
 
     fn try_close(&self, span: span::Id) -> bool {
-        self.send_to_subscriber(SubscriberMsg::TryClose(span.into_non_zero_u64()));
-        false
+        self.with_remove_span(&span, |span| {
+            self.send_to_subscriber(SubscriberMsg::TryClose(span.global_id));
+        })
+    }
+
+    fn current_span(&self) -> span::Current {
+        if let Some((id, span)) = SPAN_STACK.with_borrow(|stack| stack.last().cloned()) {
+            span::Current::new(id, span.metadata)
+        } else {
+            span::Current::none()
+        }
     }
 }
 

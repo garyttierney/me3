@@ -13,7 +13,7 @@ use me3_ipc::{bridge::BridgeToParent, message::ArchivedMsgToChild};
 use me3_launcher_attach_protocol::{AttachConfig, AttachRequest, AttachResult, Attached};
 use me3_mod_host_assets::mapping::VfsOverrideMapping;
 use me3_mod_host_types::dlrf::RuntimeClassEntry;
-use tracing::{error, info, warn, Span};
+use tracing::{error, info, info_span, warn, Span};
 use windows::Win32::{
     Globalization::CP_UTF8,
     System::{
@@ -71,7 +71,7 @@ fn on_attach(request: AttachRequest) -> AttachResult {
     let bridge = me3_ipc::bridge::to_parent()?;
     bridge.init_subscriber();
 
-    let result = me3_telemetry::with_root_span("host", "attach", move || {
+    let result = me3_telemetry::with_root_span(info_span!("host"), "attach", move || {
         info!("Beginning host attach");
 
         // SAFETY: process is still suspended.
