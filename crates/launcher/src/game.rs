@@ -11,7 +11,6 @@ use std::{
 };
 
 use eyre::{eyre, Context};
-use me3_env::{deserialize_from_env, serialize_into_command, TelemetryVars};
 use me3_launcher_attach_protocol::{LaunchRequest, Launched};
 use tracing::{info, instrument, warn};
 use windows::{
@@ -77,12 +76,6 @@ impl Game {
         if let Some(game_dir) = game_exe.parent() {
             command.current_dir(game_dir);
         }
-
-        let mut telemetry_vars: TelemetryVars = deserialize_from_env()?;
-        telemetry_vars.trace_id = me3_telemetry::trace_id();
-
-        info!(trace_id = ?telemetry_vars.trace_id);
-        serialize_into_command(telemetry_vars, &mut command);
 
         command.args(args);
         command.creation_flags(CREATE_SUSPENDED.0);

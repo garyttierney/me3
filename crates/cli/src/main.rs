@@ -10,7 +10,7 @@ use commands::{profile::ProfileCommands, Commands};
 use me3_telemetry::TelemetryConfig;
 use serde::{Deserialize, Serialize};
 use strum::VariantArray;
-use tracing::{debug, info};
+use tracing::{debug, info, info_span};
 
 mod commands;
 pub mod db;
@@ -141,21 +141,26 @@ fn main() {
 
     let db = DbContext::new(&config);
 
-    let result = me3_telemetry::with_root_span("me3", "run command", || match cli.command {
-        Commands::Info => commands::info::info(config),
-        Commands::Launch(args) => {
-            commands::launch::launch(db, config, args, tmp_log_file_path.clone())
-        }
-        Commands::Profile(ProfileCommands::Create(args)) => commands::profile::create(config, args),
-        Commands::Profile(ProfileCommands::List) => commands::profile::list(db),
-        Commands::Profile(ProfileCommands::Show(name)) => commands::profile::show(db, config, name),
-        #[cfg(target_os = "windows")]
-        Commands::AddToPath => commands::windows::add_to_path(),
-        #[cfg(target_os = "windows")]
-        Commands::RemoveFromPath => commands::windows::remove_from_path(),
-        #[cfg(target_os = "windows")]
-        Commands::Update => commands::windows::update(),
-    });
+    let result =
+        me3_telemetry::with_root_span(info_span!("me3"), "run command", || match cli.command {
+            Commands::Info => commands::info::info(config),
+            Commands::Launch(args) => {
+                commands::launch::launch(db, config, args, tmp_log_file_path.clone())
+            }
+            Commands::Profile(ProfileCommands::Create(args)) => {
+                commands::profile::create(config, args)
+            }
+            Commands::Profile(ProfileCommands::List) => commands::profile::list(db),
+            Commands::Profile(ProfileCommands::Show(name)) => {
+                commands::profile::show(db, config, name)
+            }
+            #[cfg(target_os = "windows")]
+            Commands::AddToPath => commands::windows::add_to_path(),
+            #[cfg(target_os = "windows")]
+            Commands::RemoveFromPath => commands::windows::remove_from_path(),
+            #[cfg(target_os = "windows")]
+            Commands::Update => commands::windows::update(),
+        });
 
     let _ = std::fs::remove_file(tmp_log_file_path);
 

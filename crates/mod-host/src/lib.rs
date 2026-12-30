@@ -9,13 +9,11 @@ use std::{
 
 use eyre::{Context, OptionExt};
 use me3_binary_analysis::{dlrf, fd4_step::Fd4StepTables, rtti};
-use me3_env::TelemetryVars;
 use me3_ipc::{bridge::BridgeToParent, message::ArchivedMsgToChild};
 use me3_launcher_attach_protocol::{AttachConfig, AttachRequest, AttachResult, Attached};
 use me3_mod_host_assets::mapping::VfsOverrideMapping;
 use me3_mod_host_types::dlrf::RuntimeClassEntry;
-use me3_telemetry::TelemetryConfig;
-use tracing::{error, info, warn, Span};
+use tracing::{error, info, info_span, warn, Span};
 use windows::Win32::{
     Globalization::CP_UTF8,
     System::{
@@ -44,7 +42,6 @@ mod savefile;
 mod skip_logos;
 
 static INSTANCE: OnceLock<usize> = OnceLock::new();
-static mut TELEMETRY_INSTANCE: OnceLock<me3_telemetry::Telemetry> = OnceLock::new();
 
 fn me_attach(request: AttachRequest) -> AttachResult {
     if request.config.suspend {
@@ -71,25 +68,10 @@ fn on_attach(request: AttachRequest) -> AttachResult {
 
     let attach_config = Arc::new(request.config);
 
-    let telemetry_vars: TelemetryVars = me3_env::deserialize_from_env()?;
-
     let bridge = me3_ipc::bridge::to_parent()?;
+    bridge.init_subscriber();
 
-    let console_writer = bridge.console_log_writer();
-    let file_writer = bridge.file_log_writer();
-
-    let telemetry_config = TelemetryConfig::default()
-        .enabled(telemetry_vars.enabled)
-        .with_console_writer(move || console_writer.clone())
-        .with_file_writer(move || file_writer.clone())
-        .capture_panics(true);
-
-    let telemetry_guard = me3_telemetry::install(telemetry_config);
-
-    #[allow(static_mut_refs)]
-    let _ = unsafe { TELEMETRY_INSTANCE.set(telemetry_guard) };
-
-    let result = me3_telemetry::with_root_span("host", "attach", move || {
+    let result = me3_telemetry::with_root_span(info_span!("host"), "attach", move || {
         info!("Beginning host attach");
 
         // SAFETY: process is still suspended.
@@ -313,17 +295,6 @@ unsafe extern "system" fn DllMain(instance: usize, reason: u32, _: *mut usize) -
             unsafe {
                 __llvm_profile_write_file()
             };
-
-            // FIXME: this panics on process exit, either on thread creation or accessing a thread
-            // local. Ideally, it should be called at an earlier point.
-            //
-            // The crash handler (when re-added) should call flush instead.
-            //
-            // std::thread::spawn(|| {
-            //     #[allow(static_mut_refs)]
-            //     let telemetry = unsafe { TELEMETRY_INSTANCE.take() };
-            //     drop(telemetry);
-            // });
         }
         _ => {}
     }

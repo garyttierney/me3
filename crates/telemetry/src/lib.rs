@@ -1,14 +1,14 @@
 #![allow(unused)]
 
-use std::{fs::OpenOptions, io::stdout};
+use std::panic::{self, AssertUnwindSafe};
 
-use me3_env::TelemetryVars;
 use tracing::{level_filters::LevelFilter, Level};
 use tracing_error::ErrorLayer;
-use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::{
+    filter::filter_fn,
     fmt::{self, writer::BoxMakeWriter, MakeWriter},
     prelude::*,
+    util::SubscriberInitExt,
     EnvFilter,
 };
 
@@ -19,49 +19,40 @@ pub struct Telemetry {
 }
 
 pub fn with_root_span<T>(
-    name: &str,
+    span: tracing::Span,
     op: &str,
     f: impl FnOnce() -> color_eyre::Result<T>,
 ) -> color_eyre::Result<T> {
+    let _guard = span.enter();
+
     #[cfg(feature = "sentry")]
-    let (transaction_is_root, transaction) = {
+    let transaction = {
         use sentry::{Hub, TransactionContext, TransactionOrSpan};
 
         let hub = Hub::main();
-        let trace_id = me3_env::deserialize_from_env()
-            .ok()
-            .and_then(|vars: TelemetryVars| vars.trace_id);
 
-        let (transaction_is_root, transaction_context) = trace_id
-            .and_then(|v| {
-                sentry::TracePropagationContext::try_from_headers([("sentry-trace", v.as_str())])
-                    .ok()
-            })
-            .map(|trace| {
-                (
-                    false,
-                    TransactionContext::continue_from_trace_propagation_context(
-                        name, op, &trace, None,
-                    ),
-                )
-            })
-            .unwrap_or_else(|| (true, TransactionContext::new(name, op)));
+        let name = span.metadata().unwrap().name();
+        let transaction_context = TransactionContext::new(name, op);
 
-        if transaction_is_root {
-            sentry::start_session();
-        }
+        sentry::start_session();
 
         let transaction = sentry::start_transaction(transaction_context);
         hub.configure_scope(|scope| {
             scope.set_span(Some(TransactionOrSpan::Transaction(transaction.clone())))
         });
 
-        (transaction_is_root, transaction)
+        transaction
     };
 
-    let result = f();
+    let res = panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| {
+        Err(eyre::Report::msg(
+            payload
+                .downcast::<&'static str>()
+                .map_or("no panic message", |boxed| *boxed),
+        ))
+    });
 
-    if let Err(e) = result.as_ref() {
+    if let Err(e) = &res {
         report_fatal_error(e);
     }
 
@@ -69,15 +60,13 @@ pub fn with_root_span<T>(
     {
         transaction.finish();
 
-        if transaction_is_root {
-            sentry::end_session_with_status(match &result {
-                Ok(_) => sentry::protocol::SessionStatus::Ok,
-                Err(_) => sentry::protocol::SessionStatus::Crashed,
-            });
-        }
+        sentry::end_session_with_status(match &res {
+            Ok(_) => sentry::protocol::SessionStatus::Exited,
+            Err(_) => sentry::protocol::SessionStatus::Crashed,
+        });
     }
 
-    result
+    res
 }
 
 impl Drop for Telemetry {
@@ -86,23 +75,6 @@ impl Drop for Telemetry {
         if let Some(client) = self.client.take() {
             client.flush(Some(std::time::Duration::from_secs(10)));
         }
-    }
-}
-
-impl TryFrom<TelemetryVars> for TelemetryConfig {
-    type Error = color_eyre::Report;
-
-    fn try_from(value: TelemetryVars) -> color_eyre::Result<Self> {
-        let log = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&value.log_file_path)?;
-
-        Ok(TelemetryConfig::default()
-            .enabled(value.enabled)
-            .with_console_writer(stdout)
-            .with_file_writer(log)
-            .capture_panics(true))
     }
 }
 
@@ -116,21 +88,21 @@ pub struct TelemetryConfig {
 
 pub type TelemetryWriter = BoxMakeWriter;
 
-pub fn report_fatal_error(error: &color_eyre::Report) {
-    let backtrace = error
-        .handler()
-        .downcast_ref::<color_eyre::Context>()
-        .and_then(|ctx| ctx.backtrace());
-
+pub fn report_fatal_error(_error: &color_eyre::Report) {
     #[cfg(feature = "sentry")]
     {
+        let backtrace = _error
+            .handler()
+            .downcast_ref::<color_eyre::Context>()
+            .and_then(|ctx| ctx.backtrace());
+
         use sentry::integrations::backtrace::backtrace_to_stacktrace;
 
-        let mut event = sentry::event_from_error(&**error);
+        let mut event = sentry::event_from_error(&**_error);
 
         event.stacktrace = backtrace.and_then(backtrace_to_stacktrace);
         event.level = sentry::Level::Fatal;
-        event.message = Some(format!("{error:?}"));
+        event.message = Some(format!("{_error:?}"));
 
         for exc in event.exception.iter_mut() {
             use sentry::protocol::Mechanism;
@@ -192,6 +164,7 @@ impl TelemetryConfig {
             ..self
         }
     }
+
     pub fn enabled(self, enabled: bool) -> Self {
         Self { enabled, ..self }
     }

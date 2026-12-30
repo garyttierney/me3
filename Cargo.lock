@@ -1787,13 +1787,19 @@ dependencies = [
 name = "me3-ipc"
 version = "0.14.0"
 dependencies = [
+ "bumpalo",
  "libc",
  "me3-env",
  "me3-launcher-attach-protocol",
  "rkyv",
+ "rustc-hash",
  "serde",
+ "sharded-slab",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
+ "tracing-core",
+ "tracing-subscriber",
  "windows-sys 0.61.2",
 ]
 
@@ -1808,9 +1814,7 @@ dependencies = [
  "me3-mod-protocol",
  "me3_telemetry",
  "rkyv",
- "sentry",
  "tracing",
- "tracing-subscriber",
  "windows 0.62.2",
  "winresource",
 ]
@@ -1932,9 +1936,7 @@ version = "0.14.0"
 dependencies = [
  "color-eyre",
  "eyre",
- "me3-env",
  "sentry",
- "serde",
  "tracing",
  "tracing-error",
  "tracing-subscriber",
@@ -3777,11 +3779,10 @@ dependencies = [
 
 [[package]]
 name = "tracing-core"
-version = "0.1.36"
+version = "0.1.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
+checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 dependencies = [
- "once_cell",
  "valuable",
 ]
 

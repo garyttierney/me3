@@ -34,7 +34,6 @@ open = { version = "5" }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 serde_repr = "0.1.20"
-shlex = "2.0.1"
 steamlocate.workspace = true
 strum.workspace = true
 tempfile.workspace = true
@@ -59,6 +58,7 @@ semver = "1.0.26"
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+shlex = "2.0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 me3-steam-tools.workspace = true

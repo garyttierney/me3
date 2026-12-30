@@ -38,6 +38,7 @@ collapsible_if = "allow"
 missing_transmute_annotations = "allow"
 
 [workspace.dependencies]
+bumpalo = { version = "3.19", features = ["std", "collections"] }
 chrono = "0.4"
 clap = "4"
 color-eyre = { version = "0.6", default-features = false }
@@ -69,6 +70,7 @@ schemars = "1.2"
 sentry = { version = "0.49", default-features = false }
 serde = "1"
 serde_json = "1"
+sharded-slab = "0.1"
 steamlocate = { git = "https://github.com/WilliamVenner/steamlocate-rs", rev = "926175b1ffbe06ccdd2449fb74927bd173db25ec" }
 strum = "0.28"
 strum_macros = "0.28"

@@ -8,11 +8,17 @@ license.workspace = true
 publish = false
 
 [dependencies]
+bumpalo.workspace = true
 me3-env.workspace = true
 me3-launcher-attach-protocol.workspace = true
 rkyv.workspace = true
+rustc-hash.workspace = true
 serde = { workspace = true, features = ["derive"] }
+sharded-slab.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
+tracing-core = "0.1"
+tracing-subscriber.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

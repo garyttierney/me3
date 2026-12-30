@@ -10,7 +10,7 @@ publish = false
 
 [features]
 default = []
-sentry = ["me3-telemetry/sentry"]
+sentry = []
 
 [lib]
 crate-type = ["cdylib"]
