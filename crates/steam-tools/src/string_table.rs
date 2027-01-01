@@ -35,7 +35,7 @@ impl StringTable {
 
     pub fn get(&self, index: usize) -> Option<&str> {
         let start = *self.offsets.get(index)?;
-        let end = *self.offsets.get(index + 1).unwrap_or(&self.offsets.len());
+        let end = *self.offsets.get(index + 1).unwrap_or(&self.inner.len());
         Some(&self.inner[start..end])
     }
 }
