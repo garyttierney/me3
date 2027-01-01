@@ -35,7 +35,23 @@ impl StringTable {
 
     pub fn get(&self, index: usize) -> Option<&str> {
         let start = *self.offsets.get(index)?;
-        let end = *self.offsets.get(index + 1).unwrap_or(&self.offsets.len());
+        let end = *self.offsets.get(index + 1).unwrap_or(&self.inner.len());
         Some(&self.inner[start..end])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_final_string_table_entry() {
+        let mut data = &b"Steam\0Nightreign\0Proton\0"[..];
+        let table = StringTable::from_reader(&mut data, 3, None).unwrap();
+
+        assert_eq!(table.get(0), Some("Steam"));
+        assert_eq!(table.get(1), Some("Nightreign"));
+        assert_eq!(table.get(2), Some("Proton"));
+        assert_eq!(table.get(3), None);
     }
 }
